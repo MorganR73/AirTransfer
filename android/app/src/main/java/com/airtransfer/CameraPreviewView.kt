@@ -47,44 +47,47 @@ class CameraPreviewView(
     }
 
     private fun startCamera() {
-        if (cameraStarting || cameraProvider != null) return
+    if (cameraStarting || cameraProvider != null) return
 
-        val activity = context.currentActivity ?: return
-        val lifecycleOwner = activity as? LifecycleOwner ?: return
+    val reactContext = context as? ThemedReactContext ?: return
+    val activity = reactContext.currentActivity ?: return
+    val lifecycleOwner = activity as? LifecycleOwner ?: return
 
-        cameraStarting = true
+    cameraStarting = true
 
-        val future = ProcessCameraProvider.getInstance(context)
+    val future = ProcessCameraProvider.getInstance(reactContext)
 
-        future.addListener({
-            cameraStarting = false
+    future.addListener({
+        cameraStarting = false
 
-            if (!active) return@addListener
+        if (!active || !isAttachedToWindow) return@addListener
 
-            try {
-                val provider = future.get()
+        try {
+            val provider = future.get()
 
-                val preview = Preview.Builder()
-                    .build()
-                    .also {
-                        it.surfaceProvider = previewView.surfaceProvider
-                    }
+            val preview = Preview.Builder()
+                .build()
+                .also {
+                    it.surfaceProvider = previewView.surfaceProvider
+                }
 
-                provider.bindToLifecycle(
-                    lifecycleOwner,
-                    CameraSelector.DEFAULT_FRONT_CAMERA,
-                    preview
-                )
+            provider.unbindAll()
 
-                cameraProvider = provider
-                previewUseCase = preview
+            provider.bindToLifecycle(
+                lifecycleOwner,
+                CameraSelector.DEFAULT_FRONT_CAMERA,
+                preview
+            )
 
-            } catch (error: Exception) {
-                Log.e("AirTransferCamera", "Camera error", error)
-            }
+            cameraProvider = provider
+            previewUseCase = preview
 
-        }, ContextCompat.getMainExecutor(context))
-    }
+        } catch (error: Exception) {
+            Log.e("AirTransferCamera", "Camera error", error)
+        }
+
+    }, ContextCompat.getMainExecutor(reactContext))
+}
 
     private fun stopCamera() {
         previewUseCase?.let { useCase ->
