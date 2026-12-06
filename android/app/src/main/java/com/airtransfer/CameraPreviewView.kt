@@ -31,6 +31,7 @@ class CameraPreviewView(
         )
 
         previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
+        previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         addView(previewView)
     }
 
@@ -65,6 +66,13 @@ class CameraPreviewView(
         try {
             val provider = future.get()
 
+            Log.d(
+    "AirTransferCamera",
+    "Front camera available: ${
+        provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
+    }"
+)
+
             val preview = Preview.Builder()
                 .build()
                 .also {
@@ -82,9 +90,13 @@ class CameraPreviewView(
             cameraProvider = provider
             previewUseCase = preview
 
-        } catch (error: Exception) {
-            Log.e("AirTransferCamera", "Camera error", error)
-        }
+        } } catch (error: Exception) {
+    Log.e(
+        "AirTransferCamera",
+        "Failed to start camera",
+        error
+    )
+}
 
     }, ContextCompat.getMainExecutor(reactContext))
 }
