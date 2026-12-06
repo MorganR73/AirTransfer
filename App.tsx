@@ -5,20 +5,45 @@ import {
   StatusBar,
   StyleSheet,
   Pressable,
+  PermissionsAndroid,
+  Platform,
+  Alert,
+  requireNativeComponent,
 } from 'react-native';
 
 type AppState = 'OFF' | 'ACTIVE' | 'TRANSFERRING';
+
+const CameraPreview = requireNativeComponent<{
+  active: boolean;
+}>('CameraPreview');
 
 export default function App() {
   const [appState, setAppState] = useState<AppState>('OFF');
 
   const isActive = appState !== 'OFF';
 
-  const toggleService = () => {
-    setAppState(current =>
-      current === 'OFF' ? 'ACTIVE' : 'OFF'
+  const toggleService = async () => {
+  if (appState !== 'OFF') {
+    setAppState('OFF');
+    return;
+  }
+
+  if (Platform.OS === 'android') {
+    const permission = await PermissionsAndroid.request(
+      PermissionsAndroid.PERMISSIONS.CAMERA,
     );
-  };
+
+    if (permission !== PermissionsAndroid.RESULTS.GRANTED) {
+      Alert.alert(
+        'Camera Permission',
+        'AirTransfer membutuhkan izin kamera untuk mendeteksi gestur tangan.',
+      );
+      return;
+    }
+  }
+
+  setAppState('ACTIVE');
+};
 
   return (
     <View style={styles.container}>
@@ -86,6 +111,22 @@ export default function App() {
           </Text>
         </View>
 
+                {isActive && (
+          <View style={styles.previewContainer}>
+            <CameraPreview
+              active={isActive}
+              style={styles.cameraPreview}
+            />
+
+            <View style={styles.cameraBadge}>
+              <View style={styles.cameraDot} />
+              <Text style={styles.cameraBadgeText}>
+                FRONT CAMERA ACTIVE
+              </Text>
+            </View>
+          </View>
+        )}
+
         <View style={styles.infoSection}>
           <Text style={styles.sectionTitle}>
             SYSTEM STATUS
@@ -94,7 +135,7 @@ export default function App() {
           <View style={styles.infoCard}>
             <InfoRow
               label="Front Camera"
-              value={isActive ? 'Pending' : 'Inactive'}
+              value={isActive ? 'Running' : 'Inactive'}
             />
 
             <InfoRow
@@ -277,5 +318,41 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingVertical: 15,
     letterSpacing: 1,
+  },
+    previewContainer: {
+    height: 220,
+    backgroundColor: '#111827',
+    borderRadius: 20,
+    overflow: 'hidden',
+    marginTop: 22,
+    borderWidth: 1,
+    borderColor: '#8B5CF6',
+  },
+  cameraPreview: {
+    width: '100%',
+    height: '100%',
+  },
+  cameraBadge: {
+    position: 'absolute',
+    bottom: 12,
+    left: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#080B14',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+    gap: 7,
+  },
+  cameraDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 10,
+    backgroundColor: '#22C55E',
+  },
+  cameraBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontWeight: '800',
   },
 });

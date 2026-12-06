@@ -1,0 +1,102 @@
+package com.airtransfer
+
+import android.content.Context
+import android.util.Log
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import com.facebook.react.uimanager.ThemedReactContext
+
+class CameraPreviewView(
+    context: ThemedReactContext
+) : FrameLayout(context) {
+
+    private val previewView = PreviewView(context)
+
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var previewUseCase: Preview? = null
+
+    private var active = false
+    private var cameraStarting = false
+
+    init {
+        previewView.layoutParams = LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+
+        previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
+        addView(previewView)
+    }
+
+    fun setActive(value: Boolean) {
+        if (active == value) return
+
+        active = value
+
+        if (value) {
+            startCamera()
+        } else {
+            stopCamera()
+        }
+    }
+
+    private fun startCamera() {
+        if (cameraStarting || cameraProvider != null) return
+
+        val activity = context.currentActivity ?: return
+        val lifecycleOwner = activity as? LifecycleOwner ?: return
+
+        cameraStarting = true
+
+        val future = ProcessCameraProvider.getInstance(context)
+
+        future.addListener({
+            cameraStarting = false
+
+            if (!active) return@addListener
+
+            try {
+                val provider = future.get()
+
+                val preview = Preview.Builder()
+                    .build()
+                    .also {
+                        it.surfaceProvider = previewView.surfaceProvider
+                    }
+
+                provider.bindToLifecycle(
+                    lifecycleOwner,
+                    CameraSelector.DEFAULT_FRONT_CAMERA,
+                    preview
+                )
+
+                cameraProvider = provider
+                previewUseCase = preview
+
+            } catch (error: Exception) {
+                Log.e("AirTransferCamera", "Camera error", error)
+            }
+
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    private fun stopCamera() {
+        previewUseCase?.let { useCase ->
+            cameraProvider?.unbind(useCase)
+        }
+
+        previewUseCase = null
+        cameraProvider = null
+    }
+
+    override fun onDetachedFromWindow() {
+        stopCamera()
+        super.onDetachedFromWindow()
+    }
+}
