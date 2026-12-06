@@ -31,7 +31,9 @@ class CameraPreviewView(
         )
 
         previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
-        previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        previewView.implementationMode =
+            PreviewView.ImplementationMode.COMPATIBLE
+
         addView(previewView)
     }
 
@@ -48,58 +50,74 @@ class CameraPreviewView(
     }
 
     private fun startCamera() {
-    if (cameraStarting || cameraProvider != null) return
+        if (cameraStarting || cameraProvider != null) return
 
-    val reactContext = context as? ThemedReactContext ?: return
-    val activity = reactContext.currentActivity ?: return
-    val lifecycleOwner = activity as? LifecycleOwner ?: return
+        val reactContext = context as? ThemedReactContext ?: return
 
-    cameraStarting = true
+        val activity = reactContext
+            .reactApplicationContext
+            .currentActivity ?: return
 
-    val future = ProcessCameraProvider.getInstance(reactContext)
+        val lifecycleOwner = activity as? LifecycleOwner ?: return
 
-    future.addListener({
-        cameraStarting = false
+        cameraStarting = true
 
-        if (!active || !isAttachedToWindow) return@addListener
+        val future = ProcessCameraProvider.getInstance(reactContext)
 
-        try {
-            val provider = future.get()
+        future.addListener({
 
-            Log.d(
-    "AirTransferCamera",
-    "Front camera available: ${
-        provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
-    }"
-)
+            cameraStarting = false
 
-            val preview = Preview.Builder()
-                .build()
-                .also {
-                    it.surfaceProvider = previewView.surfaceProvider
-                }
+            if (!active || !isAttachedToWindow) {
+                return@addListener
+            }
 
-            provider.unbindAll()
+            try {
+                val provider = future.get()
 
-            provider.bindToLifecycle(
-                lifecycleOwner,
-                CameraSelector.DEFAULT_FRONT_CAMERA,
-                preview
-            )
+                val hasFrontCamera = provider.hasCamera(
+                    CameraSelector.DEFAULT_FRONT_CAMERA
+                )
 
-            cameraProvider = provider
-            previewUseCase = preview
+                Log.d(
+                    "AirTransferCamera",
+                    "Front camera available: $hasFrontCamera"
+                )
 
-        } } catch (error: Exception) {
-    Log.e(
-        "AirTransferCamera",
-        "Failed to start camera",
-        error
-    )
-}
+                if (!hasFrontCamera) return@addListener
 
-    }, ContextCompat.getMainExecutor(reactContext))
-}
+                val preview = Preview.Builder()
+                    .build()
+                    .also {
+                        it.surfaceProvider = previewView.surfaceProvider
+                    }
+
+                provider.unbindAll()
+
+                provider.bindToLifecycle(
+                    lifecycleOwner,
+                    CameraSelector.DEFAULT_FRONT_CAMERA,
+                    preview
+                )
+
+                cameraProvider = provider
+                previewUseCase = preview
+
+                Log.d(
+                    "AirTransferCamera",
+                    "Camera successfully bound"
+                )
+
+            } catch (error: Exception) {
+                Log.e(
+                    "AirTransferCamera",
+                    "Failed to start camera",
+                    error
+                )
+            }
+
+        }, ContextCompat.getMainExecutor(reactContext))
+    }
 
     private fun stopCamera() {
         previewUseCase?.let { useCase ->
