@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -123,6 +124,7 @@ class AirTransferService : Service(), LifecycleOwner {
     private var cameraProvider: ProcessCameraProvider? = null
     private var cameraWanted = false
     private var bubble: AirBubble? = null
+    private var grabAnimator: GrabAnimator? = null
     private var landmarker: HandLandmarker? = null
 
     private var candidate = Gesture.NONE
@@ -254,6 +256,8 @@ class AirTransferService : Service(), LifecycleOwner {
         AirTransferState.publishPreview(null)
         bubble?.hide()
         bubble = null
+        grabAnimator?.cancel()
+        grabAnimator = null
 
         analysisExecutor.shutdownNow()
         try {
@@ -604,6 +608,20 @@ class AirTransferService : Service(), LifecycleOwner {
 
         ioExecutor.execute {
             val file = captureShot()
+
+            // Versi kecil untuk animasi (dibuat di luar main thread).
+            val animBitmap: Bitmap? = file?.let {
+                try {
+                    BitmapFactory.decodeFile(
+                        it.absolutePath,
+                        BitmapFactory.Options().apply { inSampleSize = 2 }
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "decode untuk animasi gagal", e)
+                    null
+                }
+            }
+
             mainHandler.post {
                 if (!AirTransferState.running) return@post
                 if (file == null) {
@@ -613,6 +631,13 @@ class AirTransferService : Service(), LifecycleOwner {
                 shotFile = file
                 AirTransferState.shotPath = file.absolutePath
                 AirTransferState.shotTime = System.currentTimeMillis()
+
+                // Animasi dimulai setelah layar tertangkap, jadi tidak ikut terekam.
+                if (animBitmap != null && Settings.canDrawOverlays(this)) {
+                    val animator = grabAnimator ?: GrabAnimator(this).also { grabAnimator = it }
+                    animator.play(animBitmap)
+                }
+
                 startAdvertising()
             }
         }
