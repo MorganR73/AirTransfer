@@ -49,6 +49,18 @@ class CameraPreviewView(
         }
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (active && cameraProvider == null && !cameraStarting) {
+            startCamera()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        stopCamera()
+        super.onDetachedFromWindow()
+    }
+
     private fun startCamera() {
         if (cameraStarting || cameraProvider != null) return
 
@@ -75,16 +87,21 @@ class CameraPreviewView(
             try {
                 val provider = future.get()
 
-                val hasFrontCamera = provider.hasCamera(
-                    CameraSelector.DEFAULT_FRONT_CAMERA
-                )
+                val cameraSelector = when {
+                    provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) ->
+                        CameraSelector.DEFAULT_FRONT_CAMERA
+                    provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) ->
+                        CameraSelector.DEFAULT_BACK_CAMERA
+                    else -> {
+                        Log.e("AirTransferCamera", "No camera available")
+                        return@addListener
+                    }
+                }
 
                 Log.d(
                     "AirTransferCamera",
-                    "Front camera available: $hasFrontCamera"
+                    "Camera selected successfully"
                 )
-
-                if (!hasFrontCamera) return@addListener
 
                 val preview = Preview.Builder()
                     .build()
@@ -96,7 +113,7 @@ class CameraPreviewView(
 
                 provider.bindToLifecycle(
                     lifecycleOwner,
-                    CameraSelector.DEFAULT_FRONT_CAMERA,
+                    cameraSelector,
                     preview
                 )
 
@@ -120,16 +137,16 @@ class CameraPreviewView(
     }
 
     private fun stopCamera() {
-        previewUseCase?.let { useCase ->
-            cameraProvider?.unbind(useCase)
+        try {
+            previewUseCase?.let { useCase ->
+                cameraProvider?.unbind(useCase)
+            }
+        } catch (e: Exception) {
+            Log.e("AirTransferCamera", "Failed to unbind camera", e)
         }
 
         previewUseCase = null
         cameraProvider = null
-    }
-
-    override fun onDetachedFromWindow() {
-        stopCamera()
-        super.onDetachedFromWindow()
+        cameraStarting = false
     }
 }
