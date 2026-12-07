@@ -221,7 +221,7 @@ export default function App() {
         </Text>
 
         <Text style={styles.description}>
-          Remas tangan untuk mengambil layar, buka tangan di perangkat tujuan untuk menerima.
+          Kirim: tangan terbuka lalu remas. Terima: remas lalu buka tangan di perangkat tujuan.
         </Text>
 
         <View style={styles.controlCard}>

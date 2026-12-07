@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.ContentValues
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -14,10 +15,12 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.location.LocationManager
 import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -41,6 +44,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -97,6 +101,7 @@ class AirTransferService : Service(), LifecycleOwner {
         private const val RECEIVE_TIMEOUT_MS = 10_000L
         private const val MIN_ARMED_BEFORE_RECEIVE_MS = 1_500L
         private const val COOLDOWN_MS = 3_000L
+        private const val TRANSITION_WINDOW_MS = 2_500L
     }
 
     private enum class Gesture { NONE, FIST, OPEN }
@@ -119,7 +124,8 @@ class AirTransferService : Service(), LifecycleOwner {
 
     private var candidate = Gesture.NONE
     private var candidateCount = 0
-    private var lastFired = Gesture.NONE
+    private var confirmed = Gesture.NONE
+    private var confirmedSeenAt = 0L
 
     // ---------------- tangkap layar ----------------
     private var projection: MediaProjection? = null
@@ -185,7 +191,7 @@ class AirTransferService : Service(), LifecycleOwner {
         }
 
         AirTransferState.running = true
-        setState(AirTransferState.IDLE, "Siap. Remas tangan untuk mengambil layar, buka tangan untuk menerima.")
+        setState(AirTransferState.IDLE, "Siap. Kirim: tangan terbuka lalu remas. Terima: remas lalu buka tangan.")
 
         registry.currentState = Lifecycle.State.STARTED
 
@@ -445,8 +451,15 @@ class AirTransferService : Service(), LifecycleOwner {
         }
     }
 
+    /**
+     * Gestur dihitung sebagai TRANSISI antar dua pose yang sudah stabil beberapa frame:
+     *   TERBUKA -> REMAS : pengirim mengambil layar
+     *   REMAS -> TERBUKA : penerima menerima file
+     * Transisi hanya sah kalau pose sebelumnya masih terlihat dalam TRANSITION_WINDOW_MS.
+     */
     private fun handleRawGesture(g: Gesture) {
         AirTransferState.gesture = g.name
+        val now = SystemClock.elapsedRealtime()
 
         if (g == candidate) {
             candidateCount++
@@ -455,15 +468,23 @@ class AirTransferService : Service(), LifecycleOwner {
             candidateCount = 1
         }
 
-        if (g == Gesture.NONE) {
-            lastFired = Gesture.NONE
+        if (g == Gesture.NONE) return
+
+        if (g == confirmed) {
+            confirmedSeenAt = now
             return
         }
 
         val needed = if (g == Gesture.FIST) FIST_FRAMES else OPEN_FRAMES
-        if (candidateCount >= needed && lastFired != g) {
-            lastFired = g
-            mainHandler.post { onGestureConfirmed(g) }
+        if (candidateCount < needed) return
+
+        val previous = confirmed
+        val gap = now - confirmedSeenAt
+        confirmed = g
+        confirmedSeenAt = now
+
+        if (previous != Gesture.NONE && gap <= TRANSITION_WINDOW_MS) {
+            mainHandler.post { onTransition(previous, g) }
         }
     }
 
@@ -471,20 +492,20 @@ class AirTransferService : Service(), LifecycleOwner {
     // Mesin status AirTransfer (main thread)
     // =====================================================================
 
-    private fun onGestureConfirmed(g: Gesture) {
+    private fun onTransition(from: Gesture, to: Gesture) {
         if (!AirTransferState.running) return
 
         val now = SystemClock.elapsedRealtime()
         if (now < cooldownUntil) return
 
-        when (g) {
-            Gesture.FIST -> if (state == AirTransferState.IDLE) beginGrab()
-            Gesture.OPEN -> {
-                val armedLongEnough = state == AirTransferState.ARMED &&
-                    now - armedAt > MIN_ARMED_BEFORE_RECEIVE_MS
-                if (state == AirTransferState.IDLE || armedLongEnough) beginReceive()
-            }
-            else -> Unit
+        if (from == Gesture.OPEN && to == Gesture.FIST) {
+            // Pengirim: tangan terbuka lalu meremas.
+            if (state == AirTransferState.IDLE) beginGrab()
+        } else if (from == Gesture.FIST && to == Gesture.OPEN) {
+            // Penerima: tangan meremas lalu terbuka.
+            val armedLongEnough = state == AirTransferState.ARMED &&
+                now - armedAt > MIN_ARMED_BEFORE_RECEIVE_MS
+            if (state == AirTransferState.IDLE || armedLongEnough) beginReceive()
         }
     }
 
@@ -541,12 +562,41 @@ class AirTransferService : Service(), LifecycleOwner {
         }
     }
 
+    /** Nearby butuh Bluetooth, Wi-Fi (tidak harus tersambung), dan Lokasi menyala. */
+    private fun radioProblem(): String? {
+        val off = ArrayList<String>()
+        try {
+            val bt = (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+            if (bt == null || !bt.isEnabled) off.add("Bluetooth")
+        } catch (e: Exception) {
+            Log.w(TAG, "cek Bluetooth", e)
+        }
+        try {
+            val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            if (wifi == null || !wifi.isWifiEnabled) off.add("Wi-Fi")
+        } catch (e: Exception) {
+            Log.w(TAG, "cek Wi-Fi", e)
+        }
+        try {
+            val loc = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            if (loc == null || !LocationManagerCompat.isLocationEnabled(loc)) off.add("Lokasi")
+        } catch (e: Exception) {
+            Log.w(TAG, "cek Lokasi", e)
+        }
+        return if (off.isEmpty()) null
+        else "Nyalakan " + off.joinToString(", ") + " lalu coba lagi"
+    }
+
     private fun startAdvertising() {
+        radioProblem()?.let {
+            endSession(it)
+            return
+        }
         armedAt = SystemClock.elapsedRealtime()
         isReceiver = false
         setState(
             AirTransferState.ARMED,
-            "Siap dikirim. Buka tangan di depan perangkat tujuan"
+            "Siap dikirim. Bawa kepalan ke perangkat tujuan, lalu buka tangan"
         )
 
         client.startAdvertising(
@@ -565,6 +615,10 @@ class AirTransferService : Service(), LifecycleOwner {
     // ---------- OPEN: cari pengirim ----------
 
     private fun beginReceive() {
+        radioProblem()?.let {
+            endSession(it)
+            return
+        }
         if (state == AirTransferState.ARMED) {
             try {
                 client.stopAdvertising()
