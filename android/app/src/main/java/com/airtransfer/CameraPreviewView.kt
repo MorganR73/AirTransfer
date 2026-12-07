@@ -1,9 +1,16 @@
 package com.airtransfer
 
+import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.graphics.Color
 import android.util.Log
+import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -13,28 +20,84 @@ import androidx.lifecycle.LifecycleOwner
 import com.facebook.react.uimanager.ThemedReactContext
 
 class CameraPreviewView(
-    context: ThemedReactContext
-) : FrameLayout(context) {
+    private val reactContext: ThemedReactContext
+) : FrameLayout(reactContext) {
 
-    private val previewView = PreviewView(context)
+    companion object {
+        private const val TAG = "AirTransferCamera"
+        private const val MAX_ACTIVITY_RETRY = 25
+        private const val RETRY_DELAY_MS = 200L
+    }
+
+    private val previewView = PreviewView(reactContext)
+    private val statusView = TextView(reactContext)
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var previewUseCase: Preview? = null
 
     private var active = false
     private var cameraStarting = false
+    private var inLayoutPass = false
 
     init {
         previewView.layoutParams = LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         )
-
         previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
-        previewView.implementationMode =
-            PreviewView.ImplementationMode.COMPATIBLE
+
+        // COMPATIBLE = TextureView. Lebih aman dipakai di dalam hierarki React Native
+        // dibanding SurfaceView (yang sering menghasilkan layar hitam karena z-order).
+        previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
 
         addView(previewView)
+
+        // Teks status kecil di tengah preview, hanya tampil kalau ada masalah,
+        // supaya penyebab kegagalan kamera bisa dilihat langsung di layar.
+        statusView.setTextColor(Color.WHITE)
+        statusView.textSize = 12f
+        statusView.gravity = Gravity.CENTER
+        statusView.setPadding(24, 24, 24, 24)
+        statusView.visibility = GONE
+        addView(
+            statusView,
+            LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // PERBAIKAN UTAMA (penyebab layar hitam / kamera tidak pernah menyala)
+    //
+    // React Native mengatur layout view-nya sendiri lewat Yoga dan "menelan"
+    // requestLayout() milik Android. PreviewView menambahkan TextureView
+    // di dalamnya SETELAH layout pertama (saat CameraX meminta surface).
+    // Tanpa pass layout ulang, TextureView itu berukuran 0x0 sehingga surface
+    // tidak pernah dibuat -> CameraX tidak punya tempat menggambar -> kamera
+    // tidak dibuka sama sekali (tidak ada indikator kamera di Samsung).
+    //
+    // Solusi standar: paksa measure + layout ulang sendiri setiap requestLayout.
+    // ------------------------------------------------------------------
+    private val measureAndLayout = Runnable {
+        if (inLayoutPass) return@Runnable
+        inLayoutPass = true
+        try {
+            measure(
+                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY)
+            )
+            layout(left, top, right, bottom)
+        } finally {
+            inLayoutPass = false
+        }
+    }
+
+    override fun requestLayout() {
+        super.requestLayout()
+        post(measureAndLayout)
     }
 
     fun setActive(value: Boolean) {
@@ -61,18 +124,55 @@ class CameraPreviewView(
         super.onDetachedFromWindow()
     }
 
-    private fun startCamera() {
-        if (cameraStarting || cameraProvider != null) return
+    private fun resolveActivity(): Activity? {
+        reactContext.reactApplicationContext.currentActivity?.let { return it }
 
-        val reactContext = context as? ThemedReactContext ?: return
+        var ctx: Context? = reactContext
+        while (ctx is ContextWrapper) {
+            if (ctx is Activity) return ctx
+            ctx = ctx.baseContext
+        }
+        return null
+    }
 
-        val activity = reactContext
-            .reactApplicationContext
-            .currentActivity ?: return
+    private fun showStatus(message: String) {
+        Log.e(TAG, message)
+        statusView.text = message
+        statusView.visibility = VISIBLE
+    }
 
-        val lifecycleOwner = activity as? LifecycleOwner ?: return
+    private fun hideStatus() {
+        statusView.visibility = GONE
+    }
+
+    private fun startCamera(attempt: Int = 0) {
+        if (!active || cameraStarting || cameraProvider != null) return
+
+        val granted = ContextCompat.checkSelfPermission(
+            reactContext,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!granted) {
+            showStatus("Izin kamera belum diberikan")
+            return
+        }
+
+        val activity = resolveActivity()
+        val lifecycleOwner = activity as? LifecycleOwner
+
+        if (lifecycleOwner == null) {
+            // currentActivity kadang masih null tepat saat view dibuat; coba lagi sebentar.
+            if (attempt < MAX_ACTIVITY_RETRY) {
+                postDelayed({ startCamera(attempt + 1) }, RETRY_DELAY_MS)
+            } else {
+                showStatus("Activity tidak ditemukan (lifecycle owner null)")
+            }
+            return
+        }
 
         cameraStarting = true
+        hideStatus()
 
         val future = ProcessCameraProvider.getInstance(reactContext)
 
@@ -80,7 +180,12 @@ class CameraPreviewView(
 
             cameraStarting = false
 
-            if (!active || !isAttachedToWindow) {
+            if (!active) {
+                return@addListener
+            }
+
+            // Kalau view belum menempel ke window, onAttachedToWindow akan memanggil startCamera lagi.
+            if (!isAttachedToWindow) {
                 return@addListener
             }
 
@@ -93,21 +198,15 @@ class CameraPreviewView(
                     provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) ->
                         CameraSelector.DEFAULT_BACK_CAMERA
                     else -> {
-                        Log.e("AirTransferCamera", "No camera available")
+                        showStatus("Tidak ada kamera di perangkat ini")
                         return@addListener
                     }
                 }
 
-                Log.d(
-                    "AirTransferCamera",
-                    "Camera selected successfully"
-                )
+                Log.d(TAG, "Camera selected successfully")
 
-                val preview = Preview.Builder()
-                    .build()
-                    .also {
-                        it.surfaceProvider = previewView.surfaceProvider
-                    }
+                val preview = Preview.Builder().build()
+                preview.surfaceProvider = previewView.surfaceProvider
 
                 provider.unbindAll()
 
@@ -120,17 +219,14 @@ class CameraPreviewView(
                 cameraProvider = provider
                 previewUseCase = preview
 
-                Log.d(
-                    "AirTransferCamera",
-                    "Camera successfully bound"
-                )
+                // Pastikan PreviewView (dan TextureView di dalamnya) mendapat ukuran.
+                requestLayout()
+
+                Log.d(TAG, "Camera successfully bound")
 
             } catch (error: Exception) {
-                Log.e(
-                    "AirTransferCamera",
-                    "Failed to start camera",
-                    error
-                )
+                showStatus("Gagal membuka kamera: ${error.message}")
+                Log.e(TAG, "Failed to start camera", error)
             }
 
         }, ContextCompat.getMainExecutor(reactContext))
@@ -142,7 +238,7 @@ class CameraPreviewView(
                 cameraProvider?.unbind(useCase)
             }
         } catch (e: Exception) {
-            Log.e("AirTransferCamera", "Failed to unbind camera", e)
+            Log.e(TAG, "Failed to unbind camera", e)
         }
 
         previewUseCase = null

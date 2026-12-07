@@ -21,4 +21,9 @@ class CameraPreviewManager : SimpleViewManager<CameraPreviewView>() {
     ) {
         view.setActive(active)
     }
+
+    override fun onDropViewInstance(view: CameraPreviewView) {
+        view.setActive(false)
+        super.onDropViewInstance(view)
+    }
 }
