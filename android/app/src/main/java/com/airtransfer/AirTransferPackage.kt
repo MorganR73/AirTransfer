@@ -9,7 +9,7 @@ class AirTransferPackage : ReactPackage {
 
     override fun createNativeModules(
         reactContext: ReactApplicationContext
-    ): List<NativeModule> = emptyList()
+    ): List<NativeModule> = listOf(AirTransferModule(reactContext))
 
     override fun createViewManagers(
         reactContext: ReactApplicationContext

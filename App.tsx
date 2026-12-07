@@ -1,49 +1,177 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
+  Image,
   StatusBar,
   StyleSheet,
   Pressable,
+  ScrollView,
   PermissionsAndroid,
   Platform,
   Alert,
+  NativeModules,
   requireNativeComponent,
 } from 'react-native';
+import type { Permission } from 'react-native';
 
-type AppState = 'OFF' | 'ACTIVE' | 'TRANSFERRING';
+type Status = {
+  running: boolean;
+  state: string;
+  message: string;
+  gesture: string;
+  projection: boolean;
+  shotPath: string | null;
+  shotTime: number;
+  receivedName: string | null;
+  receivedUri: string | null;
+  receivedTime: number;
+};
+
+type AirTransferNative = {
+  start(): Promise<Status>;
+  stop(): Promise<Status>;
+  getStatus(): Promise<Status>;
+};
+
+const Native = NativeModules.AirTransfer as AirTransferNative;
 
 const CameraPreview = requireNativeComponent<{
   active: boolean;
 }>('CameraPreview');
 
-export default function App() {
-  const [appState, setAppState] = useState<AppState>('OFF');
+const INITIAL_STATUS: Status = {
+  running: false,
+  state: 'OFF',
+  message: '',
+  gesture: 'NONE',
+  projection: false,
+  shotPath: null,
+  shotTime: 0,
+  receivedName: null,
+  receivedUri: null,
+  receivedTime: 0,
+};
 
-  const isActive = appState !== 'OFF';
+const STATE_LABEL: Record<string, string> = {
+  OFF: 'Off',
+  IDLE: 'Standby',
+  GRABBING: 'Mengambil layar',
+  ARMED: 'Siap dikirim',
+  RECEIVING: 'Mencari pengirim',
+  TRANSFERRING: 'Transfer',
+  ERROR: 'Error',
+};
 
-  const toggleService = async () => {
-  if (appState !== 'OFF') {
-    setAppState('OFF');
-    return;
+const GESTURE_LABEL: Record<string, string> = {
+  NONE: 'Tidak ada tangan',
+  FIST: 'Meremas',
+  OPEN: 'Tangan terbuka',
+};
+
+async function requestAllPermissions(): Promise<boolean> {
+  if (Platform.OS !== 'android') {
+    return false;
   }
 
-  if (Platform.OS === 'android') {
-    const permission = await PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.CAMERA,
-    );
+  const P = PermissionsAndroid.PERMISSIONS;
+  const required: Permission[] = [P.CAMERA];
+  const optional: Permission[] = [];
+  const version = Number(Platform.Version);
 
-    if (permission !== PermissionsAndroid.RESULTS.GRANTED) {
-      Alert.alert(
-        'Camera Permission',
-        'AirTransfer membutuhkan izin kamera untuk mendeteksi gestur tangan.',
-      );
+  if (version >= 33) {
+    optional.push(P.POST_NOTIFICATIONS);
+    required.push(P.NEARBY_WIFI_DEVICES);
+  }
+
+  if (version >= 31) {
+    required.push(P.BLUETOOTH_SCAN, P.BLUETOOTH_CONNECT, P.BLUETOOTH_ADVERTISE);
+  }
+
+  if (version <= 32) {
+    required.push(P.ACCESS_FINE_LOCATION);
+  }
+
+  const result = await PermissionsAndroid.requestMultiple([
+    ...required,
+    ...optional,
+  ]);
+
+  const denied = required.filter(
+    permission => result[permission] !== PermissionsAndroid.RESULTS.GRANTED,
+  );
+
+  if (denied.length > 0) {
+    Alert.alert(
+      'Izin diperlukan',
+      'AirTransfer membutuhkan izin kamera dan perangkat sekitar (Nearby) agar bisa mendeteksi gestur dan mengirim file.\n\nIzin yang ditolak:\n' +
+        denied.map(d => d.split('.').pop()).join('\n'),
+    );
+    return false;
+  }
+
+  return true;
+}
+
+export default function App() {
+  const [status, setStatus] = useState<Status>(INITIAL_STATUS);
+  const [busy, setBusy] = useState(false);
+
+  const isActive = status.running;
+
+  // Status mesin native (service) diambil lewat polling.
+  useEffect(() => {
+    let cancelled = false;
+
+    const poll = async () => {
+      try {
+        const next = await Native.getStatus();
+        if (!cancelled) {
+          setStatus(next);
+        }
+      } catch {
+        // abaikan, coba lagi pada polling berikutnya
+      }
+    };
+
+    poll();
+    const timer = setInterval(poll, 600);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
+
+  const toggleService = useCallback(async () => {
+    if (busy) {
       return;
     }
-  }
 
-  setAppState('ACTIVE');
-};
+    setBusy(true);
+
+    try {
+      if (status.running) {
+        setStatus(await Native.stop());
+        return;
+      }
+
+      const granted = await requestAllPermissions();
+      if (!granted) {
+        return;
+      }
+
+      // Android akan menampilkan dialog "Mulai merekam layar".
+      // Pilih "Seluruh layar" agar tangkapan layar bisa diambil dari aplikasi lain.
+      setStatus(await Native.start());
+    } catch (error) {
+      Alert.alert('AirTransfer', (error as Error).message ?? String(error));
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, status.running]);
+
+  const stateLabel = STATE_LABEL[status.state] ?? status.state;
 
   return (
     <View style={styles.container}>
@@ -68,18 +196,22 @@ export default function App() {
             ]}
           />
           <Text style={styles.statusText}>
-            {appState}
+            {stateLabel.toUpperCase()}
           </Text>
         </View>
       </View>
 
-      <View style={styles.main}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.main}
+        showsVerticalScrollIndicator={false}
+      >
         <Text style={styles.greeting}>
           Gesture Sharing
         </Text>
 
         <Text style={styles.description}>
-          Transfer files naturally using hand gestures.
+          Remas tangan untuk mengambil layar, buka tangan di perangkat tujuan untuk menerima.
         </Text>
 
         <View style={styles.controlCard}>
@@ -106,12 +238,12 @@ export default function App() {
 
           <Text style={styles.powerDescription}>
             {isActive
-              ? 'Gesture detection is enabled.'
-              : 'Tap the button to activate AirTransfer.'}
+              ? status.message || 'Gesture detection is enabled.'
+              : status.message || 'Tap the button to activate AirTransfer.'}
           </Text>
         </View>
 
-                {isActive && (
+        {isActive && (
           <View style={styles.previewContainer}>
             <CameraPreview
               active={isActive}
@@ -121,9 +253,37 @@ export default function App() {
             <View style={styles.cameraBadge}>
               <View style={styles.cameraDot} />
               <Text style={styles.cameraBadgeText}>
-                FRONT CAMERA ACTIVE
+                {(GESTURE_LABEL[status.gesture] ?? status.gesture).toUpperCase()}
               </Text>
             </View>
+          </View>
+        )}
+
+        {(status.shotPath || status.receivedUri) && (
+          <View style={styles.shotRow}>
+            {status.shotPath && (
+              <View style={styles.shotItem}>
+                <Image
+                  key={status.shotTime}
+                  source={{ uri: 'file://' + status.shotPath }}
+                  style={styles.shotImage}
+                  resizeMode="cover"
+                />
+                <Text style={styles.shotLabel}>TERAKHIR DIAMBIL</Text>
+              </View>
+            )}
+
+            {status.receivedUri && (
+              <View style={styles.shotItem}>
+                <Image
+                  key={status.receivedTime}
+                  source={{ uri: status.receivedUri }}
+                  style={styles.shotImage}
+                  resizeMode="cover"
+                />
+                <Text style={styles.shotLabel}>TERAKHIR DITERIMA</Text>
+              </View>
+            )}
           </View>
         )}
 
@@ -140,16 +300,25 @@ export default function App() {
 
             <InfoRow
               label="Gesture Detection"
-              value={isActive ? 'Standby' : 'Disabled'}
+              value={
+                isActive
+                  ? GESTURE_LABEL[status.gesture] ?? status.gesture
+                  : 'Disabled'
+              }
             />
 
             <InfoRow
-              label="Nearby Devices"
-              value="Not connected"
+              label="Screen Capture"
+              value={status.projection ? 'Ready' : 'Off'}
+            />
+
+            <InfoRow
+              label="Nearby Transfer"
+              value={stateLabel}
             />
           </View>
         </View>
-      </View>
+      </ScrollView>
 
       <Text style={styles.footer}>
         AIRTRANSFER • DEVELOPMENT BUILD
@@ -215,9 +384,13 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
-  main: {
+  scroll: {
     flex: 1,
+  },
+  main: {
+    flexGrow: 1,
     justifyContent: 'center',
+    paddingVertical: 16,
   },
   greeting: {
     color: '#F8FAFC',
@@ -354,5 +527,28 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 9,
     fontWeight: '800',
+  },
+  shotRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 18,
+  },
+  shotItem: {
+    flex: 1,
+  },
+  shotImage: {
+    height: 120,
+    borderRadius: 14,
+    backgroundColor: '#111827',
+    borderWidth: 1,
+    borderColor: '#242D40',
+  },
+  shotLabel: {
+    color: '#64748B',
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 1,
+    marginTop: 6,
+    textAlign: 'center',
   },
 });

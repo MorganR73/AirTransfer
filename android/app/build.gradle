@@ -114,6 +114,13 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$cameraxVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
     implementation("androidx.camera:camera-view:$cameraxVersion")
+
+    // Deteksi gestur tangan (Hand Landmarker)
+    implementation("com.google.mediapipe:tasks-vision:0.10.21")
+
+    // Transfer antar perangkat (BLE + Wi-Fi Direct otomatis)
+    implementation("com.google.android.gms:play-services-nearby:19.3.0")
+
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
