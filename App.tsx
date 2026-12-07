@@ -88,18 +88,28 @@ async function requestAllPermissions(): Promise<boolean> {
     required.push(P.BLUETOOTH_SCAN, P.BLUETOOTH_CONNECT, P.BLUETOOTH_ADVERTISE);
   }
 
-  if (version <= 32) {
-    required.push(P.ACCESS_FINE_LOCATION);
-  }
+  // Nearby Connections masih meminta izin lokasi untuk pemindaian BLE
+  // (error 8034 MISSING_PERMISSION_ACCESS_COARSE_LOCATION). Cukup salah satu
+  // (presisi atau perkiraan) yang diberikan.
+  const location: Permission[] = [
+    P.ACCESS_COARSE_LOCATION,
+    P.ACCESS_FINE_LOCATION,
+  ];
 
   const result = await PermissionsAndroid.requestMultiple([
     ...required,
+    ...location,
     ...optional,
   ]);
 
-  const denied = required.filter(
-    permission => result[permission] !== PermissionsAndroid.RESULTS.GRANTED,
-  );
+  const isGranted = (permission: Permission) =>
+    result[permission] === PermissionsAndroid.RESULTS.GRANTED;
+
+  const denied = required.filter(permission => !isGranted(permission));
+
+  if (!location.some(isGranted)) {
+    denied.push('android.permission.LOCATION');
+  }
 
   if (denied.length > 0) {
     Alert.alert(
