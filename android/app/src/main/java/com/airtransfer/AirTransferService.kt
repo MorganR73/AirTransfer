@@ -36,6 +36,7 @@ import android.os.Vibrator
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.DisplayMetrics
+import android.util.Size
 import android.util.Log
 import android.view.WindowManager
 import android.widget.Toast
@@ -43,6 +44,8 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -98,13 +101,17 @@ class AirTransferService : Service(), LifecycleOwner {
         private const val NOTIF_ID = 4201
         private const val SERVICE_ID = "com.airtransfer.nearby.v1"
 
-        private const val FIST_FRAMES = 5
-        private const val OPEN_FRAMES = 4
+        // Skor "keterbukaan" tangan 0..1 (0 = kepalan, 1 = telapak terbuka) dengan histeresis.
+        private const val OPEN_HIGH = 0.70f
+        private const val FIST_LOW = 0.35f
+        private const val SMOOTH_ALPHA = 0.6f
+        private const val CONFIRM_FRAMES = 2
+        private const val MIN_PALM_FRACTION = 0.06f
         private const val ARMED_TIMEOUT_MS = 20_000L
         private const val RECEIVE_TIMEOUT_MS = 10_000L
         private const val MIN_ARMED_BEFORE_RECEIVE_MS = 1_500L
         private const val COOLDOWN_MS = 3_000L
-        private const val TRANSITION_WINDOW_MS = 2_500L
+        private const val TRANSITION_WINDOW_MS = 2_000L
     }
 
     private enum class Gesture { NONE, FIST, OPEN }
@@ -114,7 +121,9 @@ class AirTransferService : Service(), LifecycleOwner {
     override val lifecycle: Lifecycle get() = registry
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val analysisExecutor = Executors.newSingleThreadExecutor()
+    private val analysisExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "airtransfer-analysis").apply { priority = Thread.MAX_PRIORITY }
+    }
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private lateinit var captureThread: HandlerThread
     private lateinit var captureHandler: Handler
@@ -129,10 +138,17 @@ class AirTransferService : Service(), LifecycleOwner {
     private var spinner: ReceiveSpinner? = null
     private var landmarker: HandLandmarker? = null
 
-    private var candidate = Gesture.NONE
-    private var candidateCount = 0
-    private var confirmed = Gesture.NONE
-    private var confirmedSeenAt = 0L
+    private var smoothOpenness = -1f
+    private var openFrames = 0
+    private var fistFrames = 0
+    private var pose = Gesture.NONE
+    private var lastOpenAt = 0L
+    private var lastFistAt = 0L
+
+    private var frameBitmap: Bitmap? = null
+    private var lastFrameAt = 0L
+    private var fpsEma = 0f
+    private var inferEma = 0f
 
     // ---------------- tangkap layar ----------------
     private var projection: MediaProjection? = null
@@ -359,9 +375,9 @@ class AirTransferService : Service(), LifecycleOwner {
                 .setBaseOptions(BaseOptions.builder().setModelAssetBuffer(buffer).build())
                 .setRunningMode(RunningMode.VIDEO)
                 .setNumHands(1)
-                .setMinHandDetectionConfidence(0.5f)
-                .setMinHandPresenceConfidence(0.5f)
-                .setMinTrackingConfidence(0.5f)
+                .setMinHandDetectionConfidence(0.3f)
+                .setMinHandPresenceConfidence(0.3f)
+                .setMinTrackingConfidence(0.3f)
                 .build()
 
             landmarker = HandLandmarker.createFromOptions(this, options)
@@ -400,7 +416,18 @@ class AirTransferService : Service(), LifecycleOwner {
 
                 val preview = Preview.Builder().build()
 
+                // Resolusi kecil cukup untuk model tangan (input model ~192-224 px) dan jauh lebih cepat.
+                val resolution = ResolutionSelector.Builder()
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            Size(480, 360),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                        )
+                    )
+                    .build()
+
                 val analysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(resolution)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .build()
@@ -438,21 +465,34 @@ class AirTransferService : Service(), LifecycleOwner {
         AirTransferState.gesture = "NONE"
         bubble?.setActive(false)
 
-        candidate = Gesture.NONE
-        candidateCount = 0
-        confirmed = Gesture.NONE
-        confirmedSeenAt = 0L
+        resetGestureState()
 
         if (state == AirTransferState.IDLE) {
             setMessage("Kamera mati. Ketuk bubble AT untuk menyalakan")
         }
     }
 
+    private fun resetGestureState() {
+        smoothOpenness = -1f
+        openFrames = 0
+        fistFrames = 0
+        pose = Gesture.NONE
+        lastOpenAt = 0L
+        lastFistAt = 0L
+        lastFrameAt = 0L
+        fpsEma = 0f
+        inferEma = 0f
+        AirTransferState.openness = -1f
+        AirTransferState.fps = 0
+        AirTransferState.inferMs = 0
+    }
+
     private fun analyze(proxy: ImageProxy) {
         try {
             val lm = landmarker ?: return
+            val started = SystemClock.elapsedRealtime()
             val rotation = proxy.imageInfo.rotationDegrees
-            val bitmap = proxy.toBitmap()
+            val bitmap = frameToBitmap(proxy)
 
             val mpImage = BitmapImageBuilder(bitmap).build()
             val options = ImageProcessingOptions.builder()
@@ -460,7 +500,10 @@ class AirTransferService : Service(), LifecycleOwner {
                 .build()
 
             val result = lm.detectForVideo(mpImage, options, SystemClock.uptimeMillis())
-            handleRawGesture(classify(result, bitmap.width, bitmap.height, rotation))
+
+            val now = SystemClock.elapsedRealtime()
+            updatePerf(now, now - started, bitmap.width, bitmap.height)
+            handleOpenness(opennessOf(result, bitmap.width, bitmap.height, rotation), now)
         } catch (e: Exception) {
             Log.e(TAG, "analyze gagal", e)
         } finally {
@@ -468,21 +511,52 @@ class AirTransferService : Service(), LifecycleOwner {
         }
     }
 
+    /** Memakai ulang satu bitmap agar tidak membuat sampah memori di setiap frame. */
+    private fun frameToBitmap(proxy: ImageProxy): Bitmap {
+        val plane = proxy.planes[0]
+        if (plane.pixelStride == 4 && plane.rowStride == proxy.width * 4) {
+            var bmp = frameBitmap
+            if (bmp == null || bmp.width != proxy.width || bmp.height != proxy.height) {
+                bmp = Bitmap.createBitmap(proxy.width, proxy.height, Bitmap.Config.ARGB_8888)
+                frameBitmap = bmp
+            }
+            val buffer = plane.buffer
+            buffer.rewind()
+            bmp!!.copyPixelsFromBuffer(buffer)
+            return bmp
+        }
+        return proxy.toBitmap()
+    }
+
+    private fun updatePerf(now: Long, inferMs: Long, w: Int, h: Int) {
+        if (lastFrameAt > 0L && now > lastFrameAt) {
+            val instFps = 1000f / (now - lastFrameAt)
+            fpsEma = if (fpsEma == 0f) instFps else fpsEma * 0.8f + instFps * 0.2f
+        }
+        lastFrameAt = now
+        inferEma = if (inferEma == 0f) inferMs.toFloat() else inferEma * 0.8f + inferMs * 0.2f
+
+        AirTransferState.fps = fpsEma.toInt()
+        AirTransferState.inferMs = inferEma.toInt()
+        AirTransferState.frameSize = "${w}x$h"
+    }
+
     /**
-     * Jari dianggap lurus kalau ujung jari lebih jauh dari sendi PIP (diukur dari pergelangan),
-     * dan menekuk kalau lebih dekat. FIST = minimal 3 jari menekuk, OPEN = keempat jari lurus.
+     * Skor keterbukaan 0..1: rata-rata keempat jari, tiap jari dinilai dari jarak ujung jari ke
+     * pergelangan dibagi ukuran telapak (pergelangan -> pangkal jari tengah). Tidak bergantung
+     * pada arah tangan. Mengembalikan null kalau tidak ada tangan atau tangan terlalu kecil/jauh.
      */
-    private fun classify(
+    private fun opennessOf(
         result: HandLandmarkerResult,
         w: Int,
         h: Int,
         rotation: Int
-    ): Gesture {
+    ): Float? {
         val hands = result.landmarks()
-        if (hands.isEmpty()) return Gesture.NONE
+        if (hands.isEmpty()) return null
 
         val lm = hands[0]
-        if (lm.size < 21) return Gesture.NONE
+        if (lm.size < 21) return null
 
         val rw = if (rotation % 180 == 0) w else h
         val rh = if (rotation % 180 == 0) h else w
@@ -493,62 +567,80 @@ class AirTransferService : Service(), LifecycleOwner {
             return hypot(dx, dy)
         }
 
+        val palm = dist(9, 0)
+        if (palm < MIN_PALM_FRACTION * maxOf(rw, rh)) return null
+
         val tips = intArrayOf(8, 12, 16, 20)
-        val pips = intArrayOf(6, 10, 14, 18)
-
-        var extended = 0
-        var curled = 0
-        for (i in 0..3) {
-            val tip = dist(tips[i], 0)
-            val pip = dist(pips[i], 0)
-            if (tip > pip * 1.15f) {
-                extended++
-            } else if (tip < pip) {
-                curled++
-            }
+        var sum = 0f
+        for (tip in tips) {
+            val ratio = dist(tip, 0) / palm
+            sum += ((ratio - 1.0f) / 0.7f).coerceIn(0f, 1f)
         }
-
-        return when {
-            extended == 4 -> Gesture.OPEN
-            curled >= 3 -> Gesture.FIST
-            else -> Gesture.NONE
-        }
+        return sum / tips.size
     }
 
     /**
-     * Gestur dihitung sebagai TRANSISI antar dua pose yang sudah stabil beberapa frame:
-     *   TERBUKA -> REMAS : pengirim mengambil layar
-     *   REMAS -> TERBUKA : penerima menerima file
-     * Transisi hanya sah kalau pose sebelumnya masih terlihat dalam TRANSITION_WINDOW_MS.
+     * Transisi dideteksi langsung dari skor yang dihaluskan dengan histeresis:
+     *   skor >= OPEN_HIGH  -> TERBUKA,  skor <= FIST_LOW -> REMAS,  di antaranya = peralihan.
+     * Cukup CONFIRM_FRAMES frame di zona tujuan, asalkan pose lawan terlihat dalam
+     * TRANSITION_WINDOW_MS terakhir. Jadi "buka -> remas" langsung terpicu begitu tangan menutup.
      */
-    private fun handleRawGesture(g: Gesture) {
-        AirTransferState.gesture = g.name
-        val now = SystemClock.elapsedRealtime()
-
-        if (g == candidate) {
-            candidateCount++
-        } else {
-            candidate = g
-            candidateCount = 1
-        }
-
-        if (g == Gesture.NONE) return
-
-        if (g == confirmed) {
-            confirmedSeenAt = now
+    private fun handleOpenness(score: Float?, now: Long) {
+        if (score == null) {
+            openFrames = 0
+            fistFrames = 0
+            smoothOpenness = -1f
+            AirTransferState.gesture = "NONE"
+            AirTransferState.openness = -1f
             return
         }
 
-        val needed = if (g == Gesture.FIST) FIST_FRAMES else OPEN_FRAMES
-        if (candidateCount < needed) return
+        smoothOpenness = if (smoothOpenness < 0f) {
+            score
+        } else {
+            smoothOpenness + SMOOTH_ALPHA * (score - smoothOpenness)
+        }
+        val s = smoothOpenness
+        AirTransferState.openness = s
 
-        val previous = confirmed
-        val gap = now - confirmedSeenAt
-        confirmed = g
-        confirmedSeenAt = now
+        when {
+            s >= OPEN_HIGH -> {
+                AirTransferState.gesture = "OPEN"
+                fistFrames = 0
+                openFrames++
+                if (openFrames >= CONFIRM_FRAMES) {
+                    if (pose != Gesture.OPEN) {
+                        val fromFist = now - lastFistAt <= TRANSITION_WINDOW_MS
+                        pose = Gesture.OPEN
+                        if (fromFist) {
+                            mainHandler.post { onTransition(Gesture.FIST, Gesture.OPEN) }
+                        }
+                    }
+                    lastOpenAt = now
+                }
+            }
 
-        if (previous != Gesture.NONE && gap <= TRANSITION_WINDOW_MS) {
-            mainHandler.post { onTransition(previous, g) }
+            s <= FIST_LOW -> {
+                AirTransferState.gesture = "FIST"
+                openFrames = 0
+                fistFrames++
+                if (fistFrames >= CONFIRM_FRAMES) {
+                    if (pose != Gesture.FIST) {
+                        val fromOpen = now - lastOpenAt <= TRANSITION_WINDOW_MS
+                        pose = Gesture.FIST
+                        if (fromOpen) {
+                            mainHandler.post { onTransition(Gesture.OPEN, Gesture.FIST) }
+                        }
+                    }
+                    lastFistAt = now
+                }
+            }
+
+            else -> {
+                AirTransferState.gesture = "MID"
+                openFrames = 0
+                fistFrames = 0
+            }
         }
     }
 

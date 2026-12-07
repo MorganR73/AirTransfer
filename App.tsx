@@ -21,6 +21,10 @@ type Status = {
   state: string;
   message: string;
   gesture: string;
+  openness: number;
+  fps: number;
+  inferMs: number;
+  frameSize: string;
   projection: boolean;
   cameraOn: boolean;
   shotPath: string | null;
@@ -51,6 +55,10 @@ const INITIAL_STATUS: Status = {
   state: 'OFF',
   message: '',
   gesture: 'NONE',
+  openness: -1,
+  fps: 0,
+  inferMs: 0,
+  frameSize: '',
   projection: false,
   cameraOn: false,
   shotPath: null,
@@ -75,6 +83,7 @@ const GESTURE_LABEL: Record<string, string> = {
   NONE: 'Tidak ada tangan',
   FIST: 'Meremas',
   OPEN: 'Tangan terbuka',
+  MID: 'Transisi',
 };
 
 async function requestAllPermissions(): Promise<boolean> {
@@ -371,10 +380,22 @@ export default function App() {
               label="Gesture Detection"
               value={
                 status.cameraOn
-                  ? GESTURE_LABEL[status.gesture] ?? status.gesture
+                  ? (GESTURE_LABEL[status.gesture] ?? status.gesture) +
+                    (status.openness >= 0
+                      ? ` (${Math.round(status.openness * 100)}%)`
+                      : '')
                   : isActive
                   ? 'Standby'
                   : 'Disabled'
+              }
+            />
+
+            <InfoRow
+              label="Detection Speed"
+              value={
+                status.cameraOn
+                  ? `${status.fps} fps • ${status.inferMs} ms • ${status.frameSize}`
+                  : '-'
               }
             />
 

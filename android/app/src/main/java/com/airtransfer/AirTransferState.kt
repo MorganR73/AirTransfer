@@ -21,6 +21,10 @@ object AirTransferState {
     @Volatile var state = OFF
     @Volatile var message = ""
     @Volatile var gesture = "NONE"
+    @Volatile var openness = -1f
+    @Volatile var fps = 0
+    @Volatile var inferMs = 0
+    @Volatile var frameSize = ""
     @Volatile var projectionActive = false
     @Volatile var cameraOn = false
 
@@ -62,6 +66,10 @@ object AirTransferState {
         state = OFF
         message = ""
         gesture = "NONE"
+        openness = -1f
+        fps = 0
+        inferMs = 0
+        frameSize = ""
         projectionActive = false
         cameraOn = false
     }
