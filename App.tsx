@@ -21,6 +21,7 @@ type Status = {
   message: string;
   gesture: string;
   projection: boolean;
+  cameraOn: boolean;
   shotPath: string | null;
   shotTime: number;
   receivedName: string | null;
@@ -30,6 +31,8 @@ type Status = {
 
 type AirTransferNative = {
   start(): Promise<Status>;
+  canDrawOverlays(): Promise<boolean>;
+  openOverlaySettings(): Promise<boolean>;
   stop(): Promise<Status>;
   getStatus(): Promise<Status>;
 };
@@ -46,6 +49,7 @@ const INITIAL_STATUS: Status = {
   message: '',
   gesture: 'NONE',
   projection: false,
+  cameraOn: false,
   shotPath: null,
   shotTime: 0,
   receivedName: null,
@@ -171,6 +175,23 @@ export default function App() {
         return;
       }
 
+      if (!(await Native.canDrawOverlays())) {
+        Alert.alert(
+          'Izin tampil di atas aplikasi lain',
+          'AirTransfer menampilkan tombol bubble di atas aplikasi lain. Aktifkan izinnya, lalu tekan tombol Start lagi.',
+          [
+            { text: 'Batal', style: 'cancel' },
+            {
+              text: 'Buka Pengaturan',
+              onPress: () => {
+                Native.openOverlaySettings();
+              },
+            },
+          ],
+        );
+        return;
+      }
+
       // Android akan menampilkan dialog "Mulai merekam layar".
       // Pilih "Seluruh layar" agar tangkapan layar bisa diambil dari aplikasi lain.
       setStatus(await Native.start());
@@ -253,7 +274,7 @@ export default function App() {
           </Text>
         </View>
 
-        {isActive && (
+        {status.cameraOn && (
           <View style={styles.previewContainer}>
             <CameraPreview
               active={isActive}
@@ -305,14 +326,16 @@ export default function App() {
           <View style={styles.infoCard}>
             <InfoRow
               label="Front Camera"
-              value={isActive ? 'Running' : 'Inactive'}
+              value={status.cameraOn ? 'Running' : isActive ? 'Standby' : 'Inactive'}
             />
 
             <InfoRow
               label="Gesture Detection"
               value={
-                isActive
+                status.cameraOn
                   ? GESTURE_LABEL[status.gesture] ?? status.gesture
+                  : isActive
+                  ? 'Standby'
                   : 'Disabled'
               }
             />

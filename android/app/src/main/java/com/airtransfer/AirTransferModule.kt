@@ -3,6 +3,10 @@ package com.airtransfer
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.media.projection.MediaProjectionManager
 import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.Arguments
@@ -29,12 +33,32 @@ class AirTransferModule(
         map.putString("message", AirTransferState.message)
         map.putString("gesture", AirTransferState.gesture)
         map.putBoolean("projection", AirTransferState.projectionActive)
+        map.putBoolean("cameraOn", AirTransferState.cameraOn)
         map.putString("shotPath", AirTransferState.shotPath)
         map.putDouble("shotTime", AirTransferState.shotTime.toDouble())
         map.putString("receivedName", AirTransferState.receivedName)
         map.putString("receivedUri", AirTransferState.receivedUri)
         map.putDouble("receivedTime", AirTransferState.receivedTime.toDouble())
         return map
+    }
+
+    @ReactMethod
+    fun canDrawOverlays(promise: Promise) {
+        promise.resolve(Settings.canDrawOverlays(reactContext))
+    }
+
+    @ReactMethod
+    fun openOverlaySettings(promise: Promise) {
+        try {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:" + reactContext.packageName)
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            reactContext.startActivity(intent)
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("OVERLAY_SETTINGS", e.message, e)
+        }
     }
 
     @ReactMethod
@@ -62,6 +86,14 @@ class AirTransferModule(
             ProjectionBridge.callback = { resultCode, data ->
                 launchService(resultCode, data)
                 promise.resolve(statusMap())
+
+                // Beri waktu service naik ke foreground (saat app masih terlihat),
+                // lalu sembunyikan app supaya hanya bubble yang tampak.
+                if (Settings.canDrawOverlays(reactContext)) {
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        reactContext.currentActivity?.moveTaskToBack(true)
+                    }, 1_500L)
+                }
             }
 
             @Suppress("DEPRECATION")

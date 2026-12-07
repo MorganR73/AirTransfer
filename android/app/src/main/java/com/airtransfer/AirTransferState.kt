@@ -22,6 +22,7 @@ object AirTransferState {
     @Volatile var message = ""
     @Volatile var gesture = "NONE"
     @Volatile var projectionActive = false
+    @Volatile var cameraOn = false
 
     @Volatile var shotPath: String? = null
     @Volatile var shotTime = 0L
@@ -61,6 +62,7 @@ object AirTransferState {
         message = ""
         gesture = "NONE"
         projectionActive = false
+        cameraOn = false
     }
 }
 

@@ -32,6 +32,7 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.WindowManager
@@ -120,6 +121,8 @@ class AirTransferService : Service(), LifecycleOwner {
 
     // ---------------- kamera + gestur ----------------
     private var cameraProvider: ProcessCameraProvider? = null
+    private var cameraWanted = false
+    private var bubble: AirBubble? = null
     private var landmarker: HandLandmarker? = null
 
     private var candidate = Gesture.NONE
@@ -213,8 +216,24 @@ class AirTransferService : Service(), LifecycleOwner {
             return START_NOT_STICKY
         }
 
-        startCamera()
+        // Kamera baru menyala saat bubble diketuk. Tanpa izin overlay, kamera langsung menyala.
+        if (Settings.canDrawOverlays(this)) {
+            val b = AirBubble(this) { toggleCamera() }
+            if (b.show()) {
+                bubble = b
+                setMessage("Ketuk bubble AT untuk menyalakan kamera")
+            } else {
+                startCamera()
+            }
+        } else {
+            startCamera()
+        }
         return START_NOT_STICKY
+    }
+
+    private fun toggleCamera() {
+        if (!AirTransferState.running) return
+        if (cameraWanted) stopCamera() else startCamera()
     }
 
     override fun onDestroy() {
@@ -233,6 +252,8 @@ class AirTransferService : Service(), LifecycleOwner {
             Log.e(TAG, "unbind camera", e)
         }
         AirTransferState.publishPreview(null)
+        bubble?.hide()
+        bubble = null
 
         analysisExecutor.shutdownNow()
         try {
@@ -346,8 +367,13 @@ class AirTransferService : Service(), LifecycleOwner {
     }
 
     private fun startCamera() {
+        if (cameraWanted) return
+        cameraWanted = true
+
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
+            if (!cameraWanted) return@addListener
+
             try {
                 val provider = future.get()
                 cameraProvider = provider
@@ -358,6 +384,7 @@ class AirTransferService : Service(), LifecycleOwner {
                     provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) ->
                         CameraSelector.DEFAULT_BACK_CAMERA
                     else -> {
+                        cameraWanted = false
                         setMessage("Tidak ada kamera di perangkat ini")
                         return@addListener
                     }
@@ -375,13 +402,42 @@ class AirTransferService : Service(), LifecycleOwner {
                 provider.bindToLifecycle(this, selector, preview, analysis)
 
                 AirTransferState.publishPreview(preview)
+                AirTransferState.cameraOn = true
+                bubble?.setActive(true)
+                if (state == AirTransferState.IDLE) {
+                    setMessage("Kamera aktif. Kirim: tangan terbuka lalu remas. Terima: remas lalu buka tangan.")
+                }
                 Log.d(TAG, "Kamera + analisis terpasang")
             } catch (e: Exception) {
+                cameraWanted = false
+                AirTransferState.cameraOn = false
+                bubble?.setActive(false)
                 Log.e(TAG, "Gagal membuka kamera", e)
-                AirTransferState.state = AirTransferState.ERROR
                 setMessage("Gagal membuka kamera: ${e.message}")
             }
         }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun stopCamera() {
+        cameraWanted = false
+        try {
+            cameraProvider?.unbindAll()
+        } catch (e: Exception) {
+            Log.w(TAG, "unbind camera", e)
+        }
+        AirTransferState.publishPreview(null)
+        AirTransferState.cameraOn = false
+        AirTransferState.gesture = "NONE"
+        bubble?.setActive(false)
+
+        candidate = Gesture.NONE
+        candidateCount = 0
+        confirmed = Gesture.NONE
+        confirmedSeenAt = 0L
+
+        if (state == AirTransferState.IDLE) {
+            setMessage("Kamera mati. Ketuk bubble AT untuk menyalakan")
+        }
     }
 
     private fun analyze(proxy: ImageProxy) {
