@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -125,6 +126,7 @@ class AirTransferService : Service(), LifecycleOwner {
     private var cameraWanted = false
     private var bubble: AirBubble? = null
     private var grabAnimator: GrabAnimator? = null
+    private var spinner: ReceiveSpinner? = null
     private var landmarker: HandLandmarker? = null
 
     private var candidate = Gesture.NONE
@@ -258,6 +260,8 @@ class AirTransferService : Service(), LifecycleOwner {
         bubble = null
         grabAnimator?.cancel()
         grabAnimator = null
+        spinner?.hide()
+        spinner = null
 
         analysisExecutor.shutdownNow()
         try {
@@ -576,6 +580,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
     private fun endSession(text: String) {
         mainHandler.removeCallbacks(timeoutRunnable)
+        hideSpinner()
         try {
             client.stopAdvertising()
             client.stopDiscovery()
@@ -712,6 +717,7 @@ class AirTransferService : Service(), LifecycleOwner {
         connecting = false
         buzz()
         setState(AirTransferState.RECEIVING, "Mencari pengirim di dekat sini…")
+        showSpinner()
 
         client.startDiscovery(
             SERVICE_ID,
@@ -815,7 +821,8 @@ class AirTransferService : Service(), LifecycleOwner {
                         val payload = incoming[update.payloadId] ?: return
                         ioExecutor.execute {
                             val saved = saveReceived(payload)
-                            mainHandler.post { finishReceive(saved) }
+                            val bitmap = saved?.second?.let { decodeReceived(it) }
+                            mainHandler.post { finishReceive(saved, bitmap) }
                         }
                     } else if (update.payloadId == outgoingPayloadId) {
                         setMessage("Terkirim")
@@ -833,18 +840,69 @@ class AirTransferService : Service(), LifecycleOwner {
         }
     }
 
-    private fun finishReceive(saved: Pair<String, String?>?) {
+    private fun finishReceive(saved: Pair<String, String?>?, bitmap: Bitmap?) {
+        hideSpinner()
+
         if (saved == null) {
             endSession("Gagal menyimpan file yang diterima")
             return
         }
+
         AirTransferState.receivedName = saved.first
         AirTransferState.receivedUri = saved.second
         AirTransferState.receivedTime = System.currentTimeMillis()
+        AirTransferState.receivedUnseen = true
 
         buzz()
-        Toast.makeText(applicationContext, "AirTransfer: diterima ${saved.first}", Toast.LENGTH_LONG).show()
+
+        if (bitmap != null && Settings.canDrawOverlays(this)) {
+            // Foto "terserap" masuk dari bawah kamera, lalu aplikasi terbuka menampilkannya.
+            val animator = grabAnimator ?: GrabAnimator(this).also { grabAnimator = it }
+            animator.playReceive(bitmap) { openApp() }
+        } else {
+            Toast.makeText(applicationContext, "AirTransfer: diterima ${saved.first}", Toast.LENGTH_LONG).show()
+        }
+
         endSession("Diterima: ${saved.first}")
+    }
+
+    private fun openApp() {
+        try {
+            startActivity(
+                Intent(this, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Gagal membuka aplikasi", e)
+        }
+    }
+
+    private fun decodeReceived(uriString: String): Bitmap? {
+        return try {
+            contentResolver.openInputStream(Uri.parse(uriString))?.use { input ->
+                BitmapFactory.decodeStream(
+                    input,
+                    null,
+                    BitmapFactory.Options().apply { inSampleSize = 2 }
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "decode foto diterima gagal", e)
+            null
+        }
+    }
+
+    private fun showSpinner() {
+        if (!Settings.canDrawOverlays(this)) return
+        val sp = spinner ?: ReceiveSpinner(this).also { spinner = it }
+        sp.show()
+    }
+
+    private fun hideSpinner() {
+        spinner?.hide()
     }
 
     /** Menyimpan file Nearby ke galeri (Pictures/AirTransfer). Mengembalikan (nama, uri). */

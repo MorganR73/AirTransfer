@@ -29,6 +29,7 @@ object AirTransferState {
     @Volatile var receivedName: String? = null
     @Volatile var receivedUri: String? = null
     @Volatile var receivedTime = 0L
+    @Volatile var receivedUnseen = false
 
     // ---- Preview (hanya diakses dari main thread) ----
     private var preview: Preview? = null

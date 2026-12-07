@@ -39,6 +39,7 @@ class AirTransferModule(
         map.putString("receivedName", AirTransferState.receivedName)
         map.putString("receivedUri", AirTransferState.receivedUri)
         map.putDouble("receivedTime", AirTransferState.receivedTime.toDouble())
+        map.putBoolean("receivedUnseen", AirTransferState.receivedUnseen)
         return map
     }
 
@@ -59,6 +60,12 @@ class AirTransferModule(
         } catch (e: Exception) {
             promise.reject("OVERLAY_SETTINGS", e.message, e)
         }
+    }
+
+    @ReactMethod
+    fun markReceivedSeen(promise: Promise) {
+        AirTransferState.receivedUnseen = false
+        promise.resolve(true)
     }
 
     @ReactMethod

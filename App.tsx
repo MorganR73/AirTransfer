@@ -3,6 +3,7 @@ import {
   View,
   Text,
   Image,
+  Modal,
   StatusBar,
   StyleSheet,
   Pressable,
@@ -27,6 +28,7 @@ type Status = {
   receivedName: string | null;
   receivedUri: string | null;
   receivedTime: number;
+  receivedUnseen: boolean;
 };
 
 type AirTransferNative = {
@@ -35,6 +37,7 @@ type AirTransferNative = {
   openOverlaySettings(): Promise<boolean>;
   stop(): Promise<Status>;
   getStatus(): Promise<Status>;
+  markReceivedSeen(): Promise<boolean>;
 };
 
 const Native = NativeModules.AirTransfer as AirTransferNative;
@@ -55,6 +58,7 @@ const INITIAL_STATUS: Status = {
   receivedName: null,
   receivedUri: null,
   receivedTime: 0,
+  receivedUnseen: false,
 };
 
 const STATE_LABEL: Record<string, string> = {
@@ -130,6 +134,7 @@ async function requestAllPermissions(): Promise<boolean> {
 export default function App() {
   const [status, setStatus] = useState<Status>(INITIAL_STATUS);
   const [busy, setBusy] = useState(false);
+  const [viewerUri, setViewerUri] = useState<string | null>(null);
 
   const isActive = status.running;
 
@@ -142,6 +147,12 @@ export default function App() {
         const next = await Native.getStatus();
         if (!cancelled) {
           setStatus(next);
+
+          // Foto baru diterima: tampilkan langsung di aplikasi.
+          if (next.receivedUnseen && next.receivedUri) {
+            setViewerUri(next.receivedUri);
+            Native.markReceivedSeen();
+          }
         }
       } catch {
         // abaikan, coba lagi pada polling berikutnya
@@ -210,6 +221,33 @@ export default function App() {
         barStyle="light-content"
         backgroundColor="#080B14"
       />
+
+      <Modal
+        visible={viewerUri !== null}
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setViewerUri(null)}
+      >
+        <View style={styles.viewer}>
+          <Image
+            source={{ uri: viewerUri ?? undefined }}
+            style={styles.viewerImage}
+            resizeMode="contain"
+          />
+          <Text style={styles.viewerCaption}>
+            Diterima • tersimpan di Galeri (Pictures/AirTransfer)
+          </Text>
+          <Pressable
+            onPress={() => setViewerUri(null)}
+            style={({ pressed }) => [
+              styles.viewerButton,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.viewerButtonText}>Tutup</Text>
+          </Pressable>
+        </View>
+      </Modal>
 
       <View style={styles.header}>
         <View>
@@ -583,5 +621,32 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     marginTop: 6,
     textAlign: 'center',
+  },
+  viewer: {
+    flex: 1,
+    backgroundColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 32,
+  },
+  viewerImage: {
+    flex: 1,
+    width: '100%',
+  },
+  viewerCaption: {
+    color: '#94A3B8',
+    fontSize: 12,
+    marginTop: 12,
+  },
+  viewerButton: {
+    marginTop: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 36,
+    borderRadius: 999,
+    backgroundColor: '#1E293B',
+  },
+  viewerButtonText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
 });
