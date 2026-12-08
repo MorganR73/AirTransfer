@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -20,6 +20,7 @@ type Status = {
   running: boolean;
   state: string;
   message: string;
+  log: string;
   gesture: string;
   openness: number;
   fps: number;
@@ -38,6 +39,8 @@ type Status = {
 type AirTransferNative = {
   start(): Promise<Status>;
   canDrawOverlays(): Promise<boolean>;
+  isIgnoringBatteryOptimizations(): Promise<boolean>;
+  requestIgnoreBatteryOptimizations(): Promise<boolean>;
   openOverlaySettings(): Promise<boolean>;
   stop(): Promise<Status>;
   getStatus(): Promise<Status>;
@@ -54,6 +57,7 @@ const INITIAL_STATUS: Status = {
   running: false,
   state: 'OFF',
   message: '',
+  log: '',
   gesture: 'NONE',
   openness: -1,
   fps: 0,
@@ -144,6 +148,7 @@ export default function App() {
   const [status, setStatus] = useState<Status>(INITIAL_STATUS);
   const [busy, setBusy] = useState(false);
   const [viewerUri, setViewerUri] = useState<string | null>(null);
+  const batteryAsked = useRef(false);
 
   const isActive = status.running;
 
@@ -210,6 +215,27 @@ export default function App() {
           ],
         );
         return;
+      }
+
+      // Agar pencarian Nearby tidak dihentikan sistem saat app di background.
+      if (
+        !batteryAsked.current &&
+        !(await Native.isIgnoringBatteryOptimizations())
+      ) {
+        batteryAsked.current = true;
+        Alert.alert(
+          'Jangan batasi baterai',
+          'Supaya pencarian dan transfer tidak dihentikan sistem saat kamu memakai aplikasi lain, izinkan AirTransfer berjalan tanpa pembatasan baterai.',
+          [
+            { text: 'Nanti saja', style: 'cancel' },
+            {
+              text: 'Izinkan',
+              onPress: () => {
+                Native.requestIgnoreBatteryOptimizations();
+              },
+            },
+          ],
+        );
       }
 
       // Android akan menampilkan dialog "Mulai merekam layar".
@@ -362,6 +388,15 @@ export default function App() {
                 <Text style={styles.shotLabel}>TERAKHIR DITERIMA</Text>
               </View>
             )}
+          </View>
+        )}
+
+        {status.log !== '' && (
+          <View style={styles.infoSection}>
+            <Text style={styles.sectionTitle}>LOG</Text>
+            <View style={styles.infoCard}>
+              <Text style={styles.logText}>{status.log}</Text>
+            </View>
           </View>
         )}
 
@@ -669,5 +704,11 @@ const styles = StyleSheet.create({
   viewerButtonText: {
     color: '#FFFFFF',
     fontWeight: '700',
+  },
+  logText: {
+    color: '#94A3B8',
+    fontSize: 10,
+    lineHeight: 15,
+    fontFamily: 'monospace',
   },
 });

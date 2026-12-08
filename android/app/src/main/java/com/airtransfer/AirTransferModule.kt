@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.media.projection.MediaProjectionManager
 import androidx.core.content.ContextCompat
@@ -31,6 +32,7 @@ class AirTransferModule(
         map.putBoolean("running", AirTransferState.running)
         map.putString("state", AirTransferState.state)
         map.putString("message", AirTransferState.message)
+        map.putString("log", AirTransferState.logText())
         map.putString("gesture", AirTransferState.gesture)
         map.putDouble("openness", AirTransferState.openness.toDouble())
         map.putInt("fps", AirTransferState.fps)
@@ -70,6 +72,26 @@ class AirTransferModule(
     fun markReceivedSeen(promise: Promise) {
         AirTransferState.receivedUnseen = false
         promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun isIgnoringBatteryOptimizations(promise: Promise) {
+        val pm = reactContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+        promise.resolve(pm.isIgnoringBatteryOptimizations(reactContext.packageName))
+    }
+
+    @ReactMethod
+    fun requestIgnoreBatteryOptimizations(promise: Promise) {
+        try {
+            val intent = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:" + reactContext.packageName)
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            reactContext.startActivity(intent)
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("BATTERY_SETTINGS", e.message, e)
+        }
     }
 
     @ReactMethod

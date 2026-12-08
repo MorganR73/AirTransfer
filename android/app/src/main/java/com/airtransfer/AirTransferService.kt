@@ -10,6 +10,8 @@ import android.content.ContentValues
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -108,10 +110,11 @@ class AirTransferService : Service(), LifecycleOwner {
         private const val CONFIRM_FRAMES = 2
         private const val MIN_PALM_FRACTION = 0.06f
         private const val ARMED_TIMEOUT_MS = 20_000L
-        private const val RECEIVE_TIMEOUT_MS = 10_000L
+        private const val RECEIVE_TIMEOUT_MS = 15_000L
         private const val MIN_ARMED_BEFORE_RECEIVE_MS = 1_500L
         private const val COOLDOWN_MS = 3_000L
         private const val TRANSITION_WINDOW_MS = 2_000L
+        private const val MAX_RECEIVE_RETRIES = 3
     }
 
     private enum class Gesture { NONE, FIST, OPEN }
@@ -164,6 +167,7 @@ class AirTransferService : Service(), LifecycleOwner {
     private var shotFile: File? = null
     private var isReceiver = false
     private var connecting = false
+    private var receiveRetries = 0
     private var endpointId: String? = null
     private var outgoingPayloadId = -1L
     private val incoming = HashMap<Long, Payload>()
@@ -301,6 +305,21 @@ class AirTransferService : Service(), LifecycleOwner {
         if (hasProjection) {
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         }
+
+        // Tanpa dua tipe ini, Android membatasi pemindaian Bluetooth (Nearby) saat app di background:
+        //  - connectedDevice : service berinteraksi dengan perangkat di sekitar
+        //  - location        : hasil pemindaian BLE tetap dikirim ke app di background
+        if (checkSelfPermission(Manifest.permission.CHANGE_WIFI_STATE) == PackageManager.PERMISSION_GRANTED) {
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        }
+        val locationGranted =
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (locationGranted) {
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        }
+        AirTransferState.log("Foreground service types=$types")
+
         ServiceCompat.startForeground(this, NOTIF_ID, buildNotification("AirTransfer aktif"), types)
     }
 
@@ -652,7 +671,11 @@ class AirTransferService : Service(), LifecycleOwner {
         if (!AirTransferState.running) return
 
         val now = SystemClock.elapsedRealtime()
-        if (now < cooldownUntil) return
+        if (now < cooldownUntil) {
+            AirTransferState.log("Gestur ${from.name}->${to.name} diabaikan (jeda)")
+            return
+        }
+        AirTransferState.log("Gestur ${from.name}->${to.name} (state=$state)")
 
         if (from == Gesture.OPEN && to == Gesture.FIST) {
             // Pengirim: tangan terbuka lalu meremas.
@@ -673,6 +696,7 @@ class AirTransferService : Service(), LifecycleOwner {
     private fun endSession(text: String) {
         mainHandler.removeCallbacks(timeoutRunnable)
         hideSpinner()
+        AirTransferState.log("Sesi selesai: $text")
         try {
             client.stopAdvertising()
             client.stopDiscovery()
@@ -782,7 +806,9 @@ class AirTransferService : Service(), LifecycleOwner {
             SERVICE_ID,
             connectionCallback,
             AdvertisingOptions.Builder().setStrategy(Strategy.P2P_POINT_TO_POINT).build()
-        ).addOnFailureListener { e ->
+        ).addOnSuccessListener {
+            AirTransferState.log("Siaran aktif")
+        }.addOnFailureListener { e ->
             Log.e(TAG, "startAdvertising gagal", e)
             endSession("Siaran Nearby gagal: ${e.message}")
         }
@@ -810,12 +836,15 @@ class AirTransferService : Service(), LifecycleOwner {
         buzz()
         setState(AirTransferState.RECEIVING, "Mencari pengirim di dekat sini…")
         showSpinner()
+        receiveRetries = 0
 
         client.startDiscovery(
             SERVICE_ID,
             discoveryCallback,
             DiscoveryOptions.Builder().setStrategy(Strategy.P2P_POINT_TO_POINT).build()
-        ).addOnFailureListener { e ->
+        ).addOnSuccessListener {
+            AirTransferState.log("Pencarian aktif")
+        }.addOnFailureListener { e ->
             Log.e(TAG, "startDiscovery gagal", e)
             endSession("Pencarian Nearby gagal: ${e.message}")
         }
@@ -823,16 +852,51 @@ class AirTransferService : Service(), LifecycleOwner {
         scheduleTimeout(RECEIVE_TIMEOUT_MS)
     }
 
+    /**
+     * Pengirim lama yang masih tercache atau koneksi yang gagal sesaat sering membuat pencarian
+     * "berhenti" tiba-tiba. Selama masih ada jatah ulang, cari lagi alih-alih mengakhiri sesi.
+     */
+    private fun retryDiscovery(reason: String): Boolean {
+        if (!isReceiver || receiveRetries >= MAX_RECEIVE_RETRIES) return false
+        receiveRetries++
+        AirTransferState.log("Ulang pencarian ($receiveRetries/$MAX_RECEIVE_RETRIES): $reason")
+
+        connecting = false
+        endpointId = null
+        try {
+            client.stopAllEndpoints()
+        } catch (e: Exception) {
+            Log.w(TAG, "stopAllEndpoints", e)
+        }
+
+        setState(AirTransferState.RECEIVING, "Mencari pengirim di dekat sini…")
+
+        client.startDiscovery(
+            SERVICE_ID,
+            discoveryCallback,
+            DiscoveryOptions.Builder().setStrategy(Strategy.P2P_POINT_TO_POINT).build()
+        ).addOnFailureListener { e ->
+            Log.e(TAG, "startDiscovery ulang gagal", e)
+            endSession("Pencarian Nearby gagal: ${e.message}")
+        }
+
+        scheduleTimeout(RECEIVE_TIMEOUT_MS)
+        return true
+    }
+
     private val discoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
             if (state != AirTransferState.RECEIVING || connecting) return
             connecting = true
+            AirTransferState.log("Pengirim ditemukan: ${info.endpointName}")
             client.stopDiscovery()
             setMessage("Pengirim ditemukan, menghubungkan…")
             client.requestConnection(localName, id, connectionCallback)
                 .addOnFailureListener { e ->
                     Log.e(TAG, "requestConnection gagal", e)
-                    endSession("Gagal terhubung: ${e.message}")
+                    if (!retryDiscovery("requestConnection gagal: ${e.message}")) {
+                        endSession("Gagal terhubung: ${e.message}")
+                    }
                 }
         }
 
@@ -842,6 +906,7 @@ class AirTransferService : Service(), LifecycleOwner {
     private val connectionCallback = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
             endpointId = id
+            AirTransferState.log("Koneksi diminta oleh/ke ${info.endpointName}")
             // P2P_POINT_TO_POINT: hanya satu koneksi. Berhenti siaran begitu ada yang menghubungi.
             if (state == AirTransferState.ARMED) {
                 client.stopAdvertising()
@@ -852,7 +917,11 @@ class AirTransferService : Service(), LifecycleOwner {
         }
 
         override fun onConnectionResult(id: String, result: ConnectionResolution) {
+            AirTransferState.log("Hasil koneksi: ${result.status.statusCode}")
             if (!result.status.isSuccess) {
+                if (isReceiver && retryDiscovery("koneksi gagal (${result.status.statusCode})")) {
+                    return
+                }
                 endSession("Koneksi gagal atau ditolak")
                 return
             }

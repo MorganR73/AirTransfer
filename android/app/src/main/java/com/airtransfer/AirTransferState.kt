@@ -1,6 +1,9 @@
 package com.airtransfer
 
 import android.content.Intent
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.camera.core.Preview
 import androidx.camera.view.PreviewView
 
@@ -34,6 +37,19 @@ object AirTransferState {
     @Volatile var receivedUri: String? = null
     @Volatile var receivedTime = 0L
     @Volatile var receivedUnseen = false
+
+    // ---- Log peristiwa singkat (untuk diagnosis di layar aplikasi) ----
+    private val logBuffer = ArrayDeque<String>()
+
+    fun log(line: String) {
+        val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        synchronized(logBuffer) {
+            logBuffer.addLast("$stamp $line")
+            while (logBuffer.size > 14) logBuffer.removeFirst()
+        }
+    }
+
+    fun logText(): String = synchronized(logBuffer) { logBuffer.joinToString("\n") }
 
     // ---- Preview (hanya diakses dari main thread) ----
     private var preview: Preview? = null
