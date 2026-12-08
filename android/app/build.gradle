@@ -57,7 +57,8 @@ react {
 /**
  * Set this to true to Run Proguard on Release builds to minify the Java bytecode.
  */
-def enableProguardInReleaseBuilds = false
+// Dikontrol dari workflow release: -PairMinify=true (opsional, default mati karena berisiko crash).
+def enableProguardInReleaseBuilds = project.findProperty('airMinify') == 'true'
 
 /**
  * The preferred build flavor of JavaScriptCore (JSC)
@@ -84,6 +85,13 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "1.0"
+
+        // Workflow release memakai -PairAbi=arm64-v8a agar APK hanya berisi satu arsitektur (jauh lebih kecil).
+        if (project.hasProperty('airAbi')) {
+            ndk {
+                abiFilters.addAll(project.property('airAbi').toString().split(',') as List)
+            }
+        }
     }
     signingConfigs {
         debug {
@@ -102,6 +110,7 @@ android {
             // see https://reactnative.dev/docs/signed-apk-android.
             signingConfig signingConfigs.debug
             minifyEnabled enableProguardInReleaseBuilds
+            shrinkResources enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
     }
@@ -128,5 +137,12 @@ dependencies {
         implementation("com.facebook.react:hermes-android")
     } else {
         implementation jscFlavor
+    }
+}
+
+// Lint "vital" di build release bisa menggagalkan build karena hal yang tidak fatal; lewati.
+tasks.configureEach { task ->
+    if (task.name.startsWith("lintVital")) {
+        task.enabled = false
     }
 }

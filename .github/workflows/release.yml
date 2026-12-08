@@ -1,0 +1,70 @@
+name: Android Release APK
+
+on:
+  # Jalankan manual: tab Actions -> "Android Release APK" -> Run workflow
+  workflow_dispatch:
+    inputs:
+      minify:
+        description: "Aktifkan R8/ProGuard (APK lebih kecil, tapi berisiko crash). Biarkan mati kalau ragu."
+        type: boolean
+        default: false
+
+  # Atau otomatis saat memberi tag versi, mis. v1.0.0
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  release:
+    name: Build Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download MediaPipe hand landmarker model
+        run: |
+          mkdir -p android/app/src/main/assets
+          curl -fL --retry 3 -o android/app/src/main/assets/hand_landmarker.task \
+            https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+          test "$(stat -c%s android/app/src/main/assets/hand_landmarker.task)" -gt 1000000
+
+      - name: Build release APK (arm64, JS sudah tertanam)
+        run: |
+          chmod +x android/gradlew
+          cd android
+          ARGS="-PreactNativeArchitectures=arm64-v8a -PairAbi=arm64-v8a"
+          if [ "${{ inputs.minify }}" = "true" ]; then
+            ARGS="$ARGS -PairMinify=true"
+          fi
+          ./gradlew assembleRelease $ARGS
+
+      - name: Rename APK and show size
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk AirTransfer-release.apk
+          ls -lh AirTransfer-release.apk
+          echo "APK size: $(du -h AirTransfer-release.apk | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AirTransfer-release
+          path: AirTransfer-release.apk
+          retention-days: 30
