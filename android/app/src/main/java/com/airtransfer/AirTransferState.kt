@@ -28,6 +28,7 @@ object AirTransferState {
     @Volatile var fps = 0
     @Volatile var inferMs = 0
     @Volatile var frameSize = ""
+    @Volatile var powerMode = "OFF"
     @Volatile var projectionActive = false
     @Volatile var cameraOn = false
 
@@ -86,6 +87,7 @@ object AirTransferState {
         fps = 0
         inferMs = 0
         frameSize = ""
+        powerMode = "OFF"
         projectionActive = false
         cameraOn = false
     }

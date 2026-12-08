@@ -38,6 +38,7 @@ class AirTransferModule(
         map.putInt("fps", AirTransferState.fps)
         map.putInt("inferMs", AirTransferState.inferMs)
         map.putString("frameSize", AirTransferState.frameSize)
+        map.putString("powerMode", AirTransferState.powerMode)
         map.putBoolean("projection", AirTransferState.projectionActive)
         map.putBoolean("cameraOn", AirTransferState.cameraOn)
         map.putString("shotPath", AirTransferState.shotPath)

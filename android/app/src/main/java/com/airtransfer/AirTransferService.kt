@@ -8,7 +8,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.ContentValues
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
 import android.Manifest
 import android.content.pm.PackageManager
@@ -31,6 +33,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.os.VibrationEffect
@@ -115,6 +118,13 @@ class AirTransferService : Service(), LifecycleOwner {
         private const val COOLDOWN_MS = 3_000L
         private const val TRANSITION_WINDOW_MS = 2_000L
         private const val MAX_RECEIVE_RETRIES = 3
+
+        // ---- Hemat daya ----
+        private const val ACTIVE_HOLD_MS = 2_500L      // tetap mode AKTIF sekian lama setelah tangan terakhir terlihat
+        private const val IDLE_INTERVAL_MS = 250L      // mode HEMAT: analisis ~4 fps
+        private const val HOT_IDLE_INTERVAL_MS = 500L  // HP mulai panas: ~2 fps
+        private const val HOT_ACTIVE_INTERVAL_MS = 100L // HP mulai panas: maksimal ~10 fps saat aktif
+        private const val AUTO_OFF_MS = 5 * 60_000L    // kamera mati sendiri kalau tidak ada tangan selama ini
     }
 
     private enum class Gesture { NONE, FIST, OPEN }
@@ -125,7 +135,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val analysisExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "airtransfer-analysis").apply { priority = Thread.MAX_PRIORITY }
+        Thread(r, "airtransfer-analysis")
     }
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private lateinit var captureThread: HandlerThread
@@ -149,6 +159,17 @@ class AirTransferService : Service(), LifecycleOwner {
     private var lastFistAt = 0L
 
     private var frameBitmap: Bitmap? = null
+
+    // hemat daya
+    private var lastHandAt = 0L
+    private var lastAnalyzedAt = 0L
+    private var cameraOnAt = 0L
+    private var autoOffPosted = false
+    private var thermalLevel = 0 // 0 normal, 1 hangat, 2 panas sekali
+    private var resumeCameraOnUnlock = false
+    @Volatile private var pauseCaptureWhenIdle = true
+    @Volatile private var captureAttached = true
+    private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var lastFrameAt = 0L
     private var fpsEma = 0f
     private var inferEma = 0f
@@ -182,6 +203,27 @@ class AirTransferService : Service(), LifecycleOwner {
     // =====================================================================
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    // Layar mati -> kamera dijeda (HP di saku tidak perlu mendeteksi gestur). Lanjut setelah dibuka kunci.
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    if (cameraWanted) {
+                        resumeCameraOnUnlock = true
+                        stopCamera("layar mati")
+                    }
+                }
+
+                Intent.ACTION_USER_PRESENT -> {
+                    if (resumeCameraOnUnlock) {
+                        resumeCameraOnUnlock = false
+                        startCamera()
+                    }
+                }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -221,6 +263,7 @@ class AirTransferService : Service(), LifecycleOwner {
         setState(AirTransferState.IDLE, "Siap. Kirim: tangan terbuka lalu remas. Terima: remas lalu buka tangan.")
 
         registry.currentState = Lifecycle.State.STARTED
+        registerPowerListeners()
 
         if (hasProjection && data != null) {
             try {
@@ -255,6 +298,70 @@ class AirTransferService : Service(), LifecycleOwner {
         return START_NOT_STICKY
     }
 
+    private fun registerPowerListeners() {
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            ContextCompat.registerReceiver(
+                this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "registerReceiver layar gagal", e)
+        }
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                val listener = PowerManager.OnThermalStatusChangedListener { status ->
+                    mainHandler.post { onThermalStatus(status) }
+                }
+                thermalListener = listener
+                pm.addThermalStatusListener(ContextCompat.getMainExecutor(this), listener)
+                onThermalStatus(pm.currentThermalStatus)
+            } catch (e: Exception) {
+                Log.w(TAG, "thermal listener gagal", e)
+            }
+        }
+    }
+
+    private fun unregisterPowerListeners() {
+        try {
+            unregisterReceiver(screenReceiver)
+        } catch (e: Exception) {
+            Log.w(TAG, "unregisterReceiver", e)
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                thermalListener?.let {
+                    (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                        .removeThermalStatusListener(it)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "remove thermal listener", e)
+            }
+        }
+        thermalListener = null
+    }
+
+    private fun onThermalStatus(status: Int) {
+        if (Build.VERSION.SDK_INT < 29) return
+        val level = when {
+            status >= PowerManager.THERMAL_STATUS_SEVERE -> 2
+            status >= PowerManager.THERMAL_STATUS_MODERATE -> 1
+            else -> 0
+        }
+        if (level == thermalLevel) return
+        thermalLevel = level
+        AirTransferState.log("Suhu HP: level=$level (status=$status)")
+
+        if (level == 2 && cameraWanted) {
+            resumeCameraOnUnlock = false
+            stopCamera("HP terlalu panas")
+        }
+    }
+
     private fun toggleCamera() {
         if (!AirTransferState.running) return
         if (cameraWanted) stopCamera() else startCamera()
@@ -262,6 +369,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        unregisterPowerListeners()
         try {
             client.stopAdvertising()
             client.stopDiscovery()
@@ -457,6 +565,8 @@ class AirTransferService : Service(), LifecycleOwner {
 
                 AirTransferState.publishPreview(preview)
                 AirTransferState.cameraOn = true
+                cameraOnAt = SystemClock.elapsedRealtime()
+                autoOffPosted = false
                 bubble?.setActive(true)
                 if (state == AirTransferState.IDLE) {
                     setMessage("Kamera aktif. Kirim: tangan terbuka lalu remas. Terima: remas lalu buka tangan.")
@@ -472,7 +582,7 @@ class AirTransferService : Service(), LifecycleOwner {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun stopCamera() {
+    private fun stopCamera(pausedBy: String? = null) {
         cameraWanted = false
         try {
             cameraProvider?.unbindAll()
@@ -485,9 +595,15 @@ class AirTransferService : Service(), LifecycleOwner {
         bubble?.setActive(false)
 
         resetGestureState()
+        updateCaptureState(false)
+        AirTransferState.powerMode = "OFF"
 
         if (state == AirTransferState.IDLE) {
-            setMessage("Kamera mati. Ketuk bubble AT untuk menyalakan")
+            if (pausedBy != null) {
+                setMessage("Kamera dijeda ($pausedBy). Ketuk bubble AT untuk menyalakan lagi")
+            } else {
+                setMessage("Kamera mati. Ketuk bubble AT untuk menyalakan")
+            }
         }
     }
 
@@ -499,6 +615,7 @@ class AirTransferService : Service(), LifecycleOwner {
         lastOpenAt = 0L
         lastFistAt = 0L
         lastFrameAt = 0L
+        lastHandAt = 0L
         fpsEma = 0f
         inferEma = 0f
         AirTransferState.openness = -1f
@@ -510,6 +627,33 @@ class AirTransferService : Service(), LifecycleOwner {
         try {
             val lm = landmarker ?: return
             val started = SystemClock.elapsedRealtime()
+
+            // ---- Hemat daya: mode AKTIF (tangan terlihat) vs HEMAT (tidak ada tangan) ----
+            val active = started - lastHandAt <= ACTIVE_HOLD_MS
+            val minInterval = when {
+                active -> if (thermalLevel >= 1) HOT_ACTIVE_INTERVAL_MS else 0L
+                else -> if (thermalLevel >= 1) HOT_IDLE_INTERVAL_MS else IDLE_INTERVAL_MS
+            }
+            AirTransferState.powerMode = when {
+                thermalLevel >= 1 -> "PANAS"
+                active -> "AKTIF"
+                else -> "HEMAT"
+            }
+            updateCaptureState(active)
+
+            if (!active && !autoOffPosted &&
+                started - maxOf(lastHandAt, cameraOnAt) > AUTO_OFF_MS
+            ) {
+                autoOffPosted = true
+                mainHandler.post {
+                    AirTransferState.log("Kamera dimatikan otomatis (tidak ada tangan)")
+                    stopCamera("tidak ada tangan 5 menit")
+                }
+            }
+
+            if (started - lastAnalyzedAt < minInterval) return
+            lastAnalyzedAt = started
+
             val rotation = proxy.imageInfo.rotationDegrees
             val bitmap = frameToBitmap(proxy)
 
@@ -613,6 +757,8 @@ class AirTransferService : Service(), LifecycleOwner {
             AirTransferState.openness = -1f
             return
         }
+
+        lastHandAt = now
 
         smoothOpenness = if (smoothOpenness < 0f) {
             score
@@ -1181,10 +1327,79 @@ class AirTransferService : Service(), LifecycleOwner {
             captureHandler
         )
 
+        captureAttached = true
         AirTransferState.projectionActive = true
+
+        // Layar baru direkam saat ada tangan di depan kamera (lihat updateCaptureState).
+        if (pauseCaptureWhenIdle) {
+            captureHandler.post { detachCapture() }
+        }
+    }
+
+    /** Menyambung / memutus penyaluran layar ke ImageReader agar tidak membebani GPU saat standby. */
+    private fun updateCaptureState(wantAttached: Boolean) {
+        if (!pauseCaptureWhenIdle || !AirTransferState.projectionActive) return
+        if (state != AirTransferState.IDLE) return
+        if (wantAttached == captureAttached) return
+        captureAttached = wantAttached
+        captureHandler.post {
+            if (wantAttached) attachCapture() else detachCapture()
+        }
+    }
+
+    private fun attachCapture() {
+        try {
+            val surface = imageReader?.surface ?: return
+            virtualDisplay?.setSurface(surface)
+            captureAttached = true
+        } catch (e: Exception) {
+            Log.w(TAG, "attachCapture", e)
+        }
+    }
+
+    private fun detachCapture() {
+        try {
+            virtualDisplay?.setSurface(null)
+        } catch (e: Exception) {
+            Log.w(TAG, "detachCapture", e)
+        }
+        synchronized(imageLock) {
+            latestImage?.close()
+            latestImage = null
+        }
+        captureAttached = false
+    }
+
+    private fun awaitFrame(timeoutMs: Long): Boolean {
+        val end = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < end) {
+            synchronized(imageLock) {
+                if (latestImage != null) return true
+            }
+            try {
+                Thread.sleep(20)
+            } catch (e: InterruptedException) {
+                return false
+            }
+        }
+        return false
     }
 
     private fun captureShot(): File? {
+        // Kalau layar sedang "dijeda" (hemat daya), sambungkan lalu tunggu frame segar.
+        if (!captureAttached) {
+            captureAttached = true
+            captureHandler.post { attachCapture() }
+        }
+        if (!awaitFrame(700L)) {
+            if (pauseCaptureWhenIdle) {
+                // Perangkat ini tidak mengirim frame setelah disambung ulang: matikan mode hemat capture.
+                pauseCaptureWhenIdle = false
+                AirTransferState.log("Capture hemat gagal menghasilkan frame; dimatikan untuk sesi ini")
+            }
+            return null
+        }
+
         return try {
             val bitmap: Bitmap = synchronized(imageLock) {
                 val image = latestImage ?: return null

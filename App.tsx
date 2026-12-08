@@ -26,6 +26,7 @@ type Status = {
   fps: number;
   inferMs: number;
   frameSize: string;
+  powerMode: string;
   projection: boolean;
   cameraOn: boolean;
   shotPath: string | null;
@@ -63,6 +64,7 @@ const INITIAL_STATUS: Status = {
   fps: 0,
   inferMs: 0,
   frameSize: '',
+  powerMode: 'OFF',
   projection: false,
   cameraOn: false,
   shotPath: null,
@@ -429,7 +431,7 @@ export default function App() {
               label="Detection Speed"
               value={
                 status.cameraOn
-                  ? `${status.fps} fps • ${status.inferMs} ms • ${status.frameSize}`
+                  ? `${status.powerMode} • ${status.fps} fps • ${status.inferMs} ms • ${status.frameSize}`
                   : '-'
               }
             />
