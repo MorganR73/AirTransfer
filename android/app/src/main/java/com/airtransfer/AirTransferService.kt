@@ -126,6 +126,9 @@ class AirTransferService : Service(), LifecycleOwner {
         private const val TRANSITION_WINDOW_MS = 2_000L
         private const val MAX_RECEIVE_RETRIES = 3
         private const val LINK_TTL_MS = 5 * 60_000L
+        private const val HOLD_LOST_MS = 1_500L      // tangan hilang selama ini sebelum 'lepas' -> batal
+        private const val HOLD_CHECK_MS = 300L
+        private const val JPEG_QUALITY = 88
         private const val AUTO_OPEN_COOLDOWN_MS = 5_000L
 
         // ---- Hemat daya ----
@@ -170,7 +173,7 @@ class AirTransferService : Service(), LifecycleOwner {
     private var frameBitmap: Bitmap? = null
 
     // hemat daya
-    private var lastHandAt = 0L
+    @Volatile private var lastHandAt = 0L
     private var lastAnalyzedAt = 0L
     private var cameraOnAt = 0L
     private var autoOffPosted = false
@@ -198,15 +201,34 @@ class AirTransferService : Service(), LifecycleOwner {
     private var isReceiver = false
     private var connecting = false
     private var receiveRetries = 0
-    private var outgoingLink: String? = null
     private var lastAutoOpenAt = 0L
     private val expireLinkRunnable = Runnable {
         AirTransferState.log("Link kedaluwarsa")
         clearPendingLink()
     }
     private var endpointId: String? = null
-    private var outgoingPayloadId = -1L
     private val incoming = HashMap<Long, Payload>()
+
+    // --- sesi pengirim ---
+    private var prepared: Transfer.Prepared? = null
+    private var sentMeta = false
+    private var keySent = false
+    private var releaseReceived = false
+    private var sendDone = false
+    private var resuming = false
+    private val outgoingPending = HashSet<Long>()
+
+    // --- sesi penerima ---
+    private var rxMeta: Transfer.Meta? = null
+    private val rxChunks = HashMap<Int, Transfer.Chunk>()
+    private var rxKeyId = 0L
+    private var rxKey: ByteArray? = null
+    private var receiverConnected = false
+    private var releaseRequested = false
+    private var releaseSent = false
+    private var finalizing = false
+
+    private var sessionT0 = 0L
 
     private var state = AirTransferState.IDLE
     private var armedAt = 0L
@@ -821,6 +843,9 @@ class AirTransferService : Service(), LifecycleOwner {
                         pose = Gesture.FIST
                         if (fromOpen) {
                             mainHandler.post { onTransition(Gesture.OPEN, Gesture.FIST) }
+                        } else {
+                            // Kepalan muncul tanpa didahului tangan terbuka: kepalan sedang dibawa.
+                            mainHandler.post { onFistArrived() }
                         }
                     }
                     lastFistAt = now
@@ -839,8 +864,21 @@ class AirTransferService : Service(), LifecycleOwner {
     // Mesin status AirTransfer (main thread)
     // =====================================================================
 
+    private fun tl(label: String) {
+        AirTransferState.log("$label +${SystemClock.elapsedRealtime() - sessionT0}ms")
+    }
+
+    private fun isReceiverActive(): Boolean =
+        isReceiver && (state == AirTransferState.RECEIVING || state == AirTransferState.TRANSFERRING)
+
     private fun onTransition(from: Gesture, to: Gesture) {
         if (!AirTransferState.running) return
+
+        // Penerima yang sedang mencari/terhubung: tangan terbuka = "lepas".
+        if (from == Gesture.FIST && to == Gesture.OPEN && isReceiverActive()) {
+            requestRelease()
+            return
+        }
 
         val now = SystemClock.elapsedRealtime()
         if (now < cooldownUntil) {
@@ -853,11 +891,20 @@ class AirTransferService : Service(), LifecycleOwner {
             // Pengirim: tangan terbuka lalu meremas.
             if (state == AirTransferState.IDLE) beginGrab()
         } else if (from == Gesture.FIST && to == Gesture.OPEN) {
-            // Penerima: tangan meremas lalu terbuka.
+            // Penerima yang belum sempat menyiapkan koneksi lebih awal.
             val armedLongEnough = state == AirTransferState.ARMED &&
                 now - armedAt > MIN_ARMED_BEFORE_RECEIVE_MS
-            if (state == AirTransferState.IDLE || armedLongEnough) beginReceive()
+            if (state == AirTransferState.IDLE || armedLongEnough) beginSeek(releaseNow = true)
         }
+    }
+
+    /** Kepalan tiba tanpa didahului tangan terbuka = sedang dibawa: siapkan koneksi lebih awal. */
+    private fun onFistArrived() {
+        if (!AirTransferState.running) return
+        if (state != AirTransferState.IDLE) return
+        if (SystemClock.elapsedRealtime() < cooldownUntil) return
+        AirTransferState.log("Kepalan tiba: menyiapkan koneksi lebih awal")
+        beginSeek(releaseNow = false)
     }
 
     private fun scheduleTimeout(ms: Long) {
@@ -865,8 +912,33 @@ class AirTransferService : Service(), LifecycleOwner {
         mainHandler.postDelayed(timeoutRunnable, ms)
     }
 
+    private fun resetTransferState() {
+        isReceiver = false
+        connecting = false
+        endpointId = null
+        resuming = false
+
+        prepared = null
+        sentMeta = false
+        keySent = false
+        releaseReceived = false
+        sendDone = false
+        outgoingPending.clear()
+
+        rxMeta = null
+        rxChunks.clear()
+        rxKey = null
+        rxKeyId = 0L
+        receiverConnected = false
+        releaseRequested = false
+        releaseSent = false
+        finalizing = false
+        incoming.clear()
+    }
+
     private fun endSession(text: String) {
         mainHandler.removeCallbacks(timeoutRunnable)
+        mainHandler.removeCallbacks(holdWatcher)
         hideSpinner()
         AirTransferState.log("Sesi selesai: $text")
         try {
@@ -877,18 +949,11 @@ class AirTransferService : Service(), LifecycleOwner {
             Log.w(TAG, "endSession nearby", e)
         }
 
-        isReceiver = false
-        connecting = false
-        endpointId = null
-        outgoingPayloadId = -1L
-        outgoingLink = null
-        incoming.clear()
+        resetTransferState()
         cooldownUntil = SystemClock.elapsedRealtime() + COOLDOWN_MS
 
         setState(AirTransferState.IDLE, text)
     }
-
-    // ---------- FIST: ambil tangkapan layar lalu siaran ----------
 
     // ---------- Link yang dibagikan dari aplikasi lain ----------
 
@@ -926,24 +991,6 @@ class AirTransferService : Service(), LifecycleOwner {
         }
     }
 
-    private fun beginGrabLink(link: String) {
-        outgoingLink = link
-        shotFile = null
-        val host = LinkPolicy.hostOf(link) ?: "link"
-
-        buzz()
-        AirTransferState.log("Grab link: $host")
-
-        if (Settings.canDrawOverlays(this)) {
-            val animator = grabAnimator ?: GrabAnimator(this).also { grabAnimator = it }
-            animator.play(makeLinkBitmap(host))
-        }
-
-        startAdvertising()
-        setMessage("Link siap dikirim ($host). Bawa kepalan ke perangkat tujuan, lalu buka tangan")
-    }
-
-    /** Kartu biru bertuliskan LINK + nama domain, dipakai sebagai "foto" pada animasi. */
     private fun makeLinkBitmap(host: String): Bitmap {
         val dm = resources.displayMetrics
         val w = dm.widthPixels / 2
@@ -972,48 +1019,6 @@ class AirTransferService : Service(), LifecycleOwner {
         return bmp
     }
 
-    private fun handleReceivedLink(bytes: ByteArray?) {
-        val text = bytes?.toString(Charsets.UTF_8) ?: ""
-        val url = if (text.startsWith("LINK|")) text.removePrefix("LINK|") else null
-        val verdict = if (url == null) LinkPolicy.Verdict.INVALID else LinkPolicy.evaluate(url)
-
-        if (url == null || verdict == LinkPolicy.Verdict.INVALID) {
-            AirTransferState.log("Link ditolak (tidak valid)")
-            mainHandler.postDelayed({ endSession("Link tidak valid ditolak") }, 800L)
-            return
-        }
-
-        hideSpinner()
-        val host = LinkPolicy.hostOf(url) ?: "link"
-        val now = SystemClock.elapsedRealtime()
-        val autoOpen = verdict == LinkPolicy.Verdict.TRUSTED &&
-            now - lastAutoOpenAt > AUTO_OPEN_COOLDOWN_MS
-
-        AirTransferState.receivedLink = url
-        AirTransferState.receivedLinkTime = System.currentTimeMillis()
-        if (autoOpen) {
-            lastAutoOpenAt = now
-        } else {
-            AirTransferState.linkUnseen = true
-        }
-        AirTransferState.log("Link diterima: $host (${if (autoOpen) "dibuka otomatis" else "butuh konfirmasi"})")
-
-        buzz()
-
-        val reveal: () -> Unit = { if (autoOpen) openUrl(url) else openApp() }
-        if (Settings.canDrawOverlays(this)) {
-            val animator = grabAnimator ?: GrabAnimator(this).also { grabAnimator = it }
-            animator.playReceive(makeLinkBitmap(host), reveal)
-        } else {
-            reveal()
-        }
-
-        // Beri waktu sebentar agar pengirim menerima konfirmasi sebelum koneksi ditutup.
-        mainHandler.postDelayed({
-            endSession(if (autoOpen) "Membuka link: $host" else "Link diterima, menunggu konfirmasi")
-        }, 800L)
-    }
-
     private fun openUrl(url: String) {
         try {
             startActivity(
@@ -1025,9 +1030,9 @@ class AirTransferService : Service(), LifecycleOwner {
         }
     }
 
-    private fun beginGrab() {
-        outgoingLink = null
+    // ---------- PENGIRIM: buka tangan -> remas ----------
 
+    private fun beginGrab() {
         // Link yang baru dibagikan lebih diutamakan daripada screenshot (tidak butuh rekam layar).
         val link = AirTransferState.pendingLink
         if (link != null &&
@@ -1043,31 +1048,48 @@ class AirTransferService : Service(), LifecycleOwner {
             return
         }
 
+        resetTransferState()
+        sessionT0 = SystemClock.elapsedRealtime()
         buzz()
-        setState(AirTransferState.GRABBING, "Mengambil tangkapan layar…")
+        AirTransferState.log("Grab layar dimulai")
+
+        // Siaran langsung dimulai, tidak menunggu screenshot selesai.
+        startAdvertising()
+        if (state != AirTransferState.ARMED) return
+        setMessage("Mengambil tangkapan layar…")
 
         ioExecutor.execute {
             val file = captureShot()
-
-            // Versi kecil untuk animasi (dibuat di luar main thread).
-            val animBitmap: Bitmap? = file?.let {
+            val data = try {
+                file?.readBytes()
+            } catch (e: Exception) {
+                Log.w(TAG, "baca screenshot gagal", e)
+                null
+            }
+            val ready = data?.let { Transfer.prepare(Transfer.KIND_IMAGE, it) }
+            val animBitmap: Bitmap? = data?.let {
                 try {
-                    BitmapFactory.decodeFile(
-                        it.absolutePath,
+                    BitmapFactory.decodeByteArray(
+                        it, 0, it.size,
                         BitmapFactory.Options().apply { inSampleSize = 2 }
                     )
                 } catch (e: Exception) {
-                    Log.w(TAG, "decode untuk animasi gagal", e)
                     null
                 }
             }
 
             mainHandler.post {
                 if (!AirTransferState.running) return@post
-                if (file == null) {
+                // Sesi sudah berakhir (dibatalkan / waktu habis) selagi layar diambil.
+                if (state != AirTransferState.ARMED && state != AirTransferState.TRANSFERRING) return@post
+
+                if (file == null || data == null || ready == null) {
                     endSession("Gagal mengambil tangkapan layar")
                     return@post
                 }
+
+                tl("Screenshot siap (${data.size / 1024} KB, ${ready.chunks.size} potongan)")
+                prepared = ready
                 shotFile = file
                 AirTransferState.shotPath = file.absolutePath
                 AirTransferState.shotTime = System.currentTimeMillis()
@@ -1078,12 +1100,36 @@ class AirTransferService : Service(), LifecycleOwner {
                     animator.play(animBitmap)
                 }
 
-                startAdvertising()
+                if (state == AirTransferState.ARMED) {
+                    setMessage("Siap dikirim. Bawa kepalan ke perangkat tujuan, lalu buka tangan")
+                }
+                trySendPrepared()
             }
         }
     }
 
-    /** Nearby butuh Bluetooth, Wi-Fi (tidak harus tersambung), dan Lokasi menyala. */
+    private fun beginGrabLink(link: String) {
+        resetTransferState()
+        sessionT0 = SystemClock.elapsedRealtime()
+
+        val host = LinkPolicy.hostOf(link) ?: "link"
+        prepared = Transfer.prepare(Transfer.KIND_LINK, link.toByteArray(Charsets.UTF_8))
+        shotFile = null
+
+        buzz()
+        AirTransferState.log("Grab link: $host")
+
+        if (Settings.canDrawOverlays(this)) {
+            val animator = grabAnimator ?: GrabAnimator(this).also { grabAnimator = it }
+            animator.play(makeLinkBitmap(host))
+        }
+
+        startAdvertising()
+        if (state == AirTransferState.ARMED) {
+            setMessage("Link siap dikirim ($host). Bawa kepalan ke perangkat tujuan, lalu buka tangan")
+        }
+    }
+
     private fun radioProblem(): String? {
         val off = ArrayList<String>()
         try {
@@ -1113,35 +1159,137 @@ class AirTransferService : Service(), LifecycleOwner {
             endSession(it)
             return
         }
+
         armedAt = SystemClock.elapsedRealtime()
         isReceiver = false
-        setState(
-            AirTransferState.ARMED,
-            "Siap dikirim. Bawa kepalan ke perangkat tujuan, lalu buka tangan"
-        )
+        setState(AirTransferState.ARMED, "Siap dikirim. Buka tangan di depan perangkat tujuan")
 
+        launchAdvertising()
+        scheduleTimeout(ARMED_TIMEOUT_MS)
+    }
+
+    private fun launchAdvertising() {
         client.startAdvertising(
             localName,
             SERVICE_ID,
             connectionCallback,
             AdvertisingOptions.Builder().setStrategy(Strategy.P2P_POINT_TO_POINT).build()
         ).addOnSuccessListener {
-            AirTransferState.log("Siaran aktif")
+            tl("Siaran aktif")
         }.addOnFailureListener { e ->
             Log.e(TAG, "startAdvertising gagal", e)
             endSession("Siaran Nearby gagal: ${e.message}")
         }
-
-        scheduleTimeout(ARMED_TIMEOUT_MS)
     }
 
-    // ---------- OPEN: cari pengirim ----------
+    /** Penerima batal / koneksi putus: selama jendela siaran masih ada, siaran dilanjutkan. */
+    private fun resumeAdvertising(reason: String) {
+        val remaining = ARMED_TIMEOUT_MS - (SystemClock.elapsedRealtime() - armedAt)
+        val canResume = !isReceiver && prepared != null && remaining > 3_000L
+        AirTransferState.log("Penerima keluar ($reason)" + if (canResume) ", siaran dilanjutkan" else "")
 
-    private fun beginReceive() {
+        val id = endpointId
+        if (id != null) {
+            try {
+                client.disconnectFromEndpoint(id)
+            } catch (e: Exception) {
+                Log.w(TAG, "disconnect", e)
+            }
+        }
+
+        if (!canResume) {
+            endSession(reason)
+            return
+        }
+
+        resuming = true
+        endpointId = null
+        sentMeta = false
+        keySent = false
+        releaseReceived = false
+        sendDone = false
+        outgoingPending.clear()
+
+        setState(AirTransferState.ARMED, "Siap dikirim. Bawa kepalan ke perangkat tujuan, lalu buka tangan")
+        launchAdvertising()
+        scheduleTimeout(remaining)
+    }
+
+    private fun sendBytes(id: String, bytes: ByteArray): Long {
+        val payload = Payload.fromBytes(bytes)
+        client.sendPayload(id, payload).addOnFailureListener { e ->
+            Log.e(TAG, "sendPayload gagal", e)
+            mainHandler.post {
+                if (state == AirTransferState.TRANSFERRING && !resuming && !sendDone && !finalizing) {
+                    endSession("Gagal mengirim: ${e.message}")
+                }
+            }
+        }
+        return payload.id
+    }
+
+    /** Potongan terenkripsi langsung dikirim begitu koneksi ada, tanpa menunggu tangan dilepas. */
+    private fun trySendPrepared() {
+        if (isReceiver || sentMeta) return
+        val id = endpointId ?: return
+        val p = prepared ?: return
+
+        sentMeta = true
+        outgoingPending.add(sendBytes(id, Transfer.metaMessage(p)))
+        for (chunk in p.chunks) {
+            outgoingPending.add(sendBytes(id, chunk))
+        }
+        tl("Potongan masuk antrean kirim (${p.chunks.size})")
+
+        if (releaseReceived) sendKey()
+    }
+
+    private fun sendKey() {
+        if (keySent || !sentMeta) return
+        val id = endpointId ?: return
+        val p = prepared ?: return
+
+        keySent = true
+        outgoingPending.add(sendBytes(id, Transfer.keyMessage(p)))
+        tl("Kunci dikirim")
+    }
+
+    private fun onSenderMessage(data: ByteArray) {
+        when (data[0]) {
+            Transfer.MSG_RELEASE -> {
+                releaseReceived = true
+                tl("Sinyal lepas diterima")
+                setMessage("Mengirim…")
+                scheduleTimeout(30_000L)
+                sendKey()
+            }
+
+            Transfer.MSG_CANCEL -> resumeAdvertising("penerima membatalkan")
+        }
+    }
+
+    private fun completeSend() {
+        sendDone = true
+        tl("Terkirim")
+        if (prepared?.kind == Transfer.KIND_LINK) clearPendingLink()
+        setMessage("Terkirim")
+        buzz()
+        // Beri waktu sebentar agar penerima menyelesaikan penyimpanan.
+        mainHandler.postDelayed({ endSession("Terkirim") }, 600L)
+    }
+
+    // ---------- PENERIMA: remas -> buka tangan ----------
+
+    /**
+     * releaseNow = false : kepalan baru tiba; mulai mencari dan menyambung lebih awal, lalu menunggu "lepas".
+     * releaseNow = true  : tangan sudah terbuka; mulai mencari dan langsung minta data.
+     */
+    private fun beginSeek(releaseNow: Boolean) {
         radioProblem()?.let {
             endSession(it)
             return
         }
+
         if (state == AirTransferState.ARMED) {
             try {
                 client.stopAdvertising()
@@ -1150,37 +1298,102 @@ class AirTransferService : Service(), LifecycleOwner {
             }
         }
 
+        resetTransferState()
+        sessionT0 = SystemClock.elapsedRealtime()
         isReceiver = true
-        connecting = false
-        buzz()
-        setState(AirTransferState.RECEIVING, "Mencari pengirim di dekat sini…")
-        showSpinner()
+        releaseRequested = releaseNow
         receiveRetries = 0
+
+        if (releaseNow) {
+            buzz()
+            showSpinner()
+        }
+        setState(
+            AirTransferState.RECEIVING,
+            if (releaseNow) "Mencari pengirim di dekat sini…" else "Menyiapkan koneksi…"
+        )
+        AirTransferState.log(if (releaseNow) "Mencari pengirim (tangan terbuka)" else "Mencari pengirim (menunggu dilepas)")
 
         client.startDiscovery(
             SERVICE_ID,
             discoveryCallback,
             DiscoveryOptions.Builder().setStrategy(Strategy.P2P_POINT_TO_POINT).build()
         ).addOnSuccessListener {
-            AirTransferState.log("Pencarian aktif")
+            tl("Pencarian aktif")
         }.addOnFailureListener { e ->
             Log.e(TAG, "startDiscovery gagal", e)
             endSession("Pencarian Nearby gagal: ${e.message}")
         }
 
         scheduleTimeout(RECEIVE_TIMEOUT_MS)
+
+        if (!releaseNow) {
+            mainHandler.removeCallbacks(holdWatcher)
+            mainHandler.postDelayed(holdWatcher, HOLD_CHECK_MS)
+        }
     }
 
-    /**
-     * Pengirim lama yang masih tercache atau koneksi yang gagal sesaat sering membuat pencarian
-     * "berhenti" tiba-tiba. Selama masih ada jatah ulang, cari lagi alih-alih mengakhiri sesi.
-     */
+    private fun requestRelease() {
+        if (releaseRequested) return
+        releaseRequested = true
+        mainHandler.removeCallbacks(holdWatcher)
+
+        tl("Lepas terdeteksi")
+        buzz()
+        showSpinner()
+        setMessage(if (receiverConnected) "Menerima…" else "Mencari pengirim di dekat sini…")
+        scheduleTimeout(30_000L)
+
+        if (receiverConnected) sendRelease()
+    }
+
+    private fun sendRelease() {
+        if (releaseSent) return
+        val id = endpointId ?: return
+        releaseSent = true
+        sendBytes(id, byteArrayOf(Transfer.MSG_RELEASE))
+        tl("Sinyal lepas dikirim")
+    }
+
+    /** Selama kepalan dibawa tapi belum dilepas: tangan hilang terlalu lama -> batalkan dan hapus buffer. */
+    private val holdWatcher = object : Runnable {
+        override fun run() {
+            if (!isReceiver || releaseRequested) return
+            if (state != AirTransferState.RECEIVING && state != AirTransferState.TRANSFERRING) return
+
+            val now = SystemClock.elapsedRealtime()
+            if (lastHandAt > 0L && now - lastHandAt > HOLD_LOST_MS) {
+                cancelReceive("Tangan hilang sebelum dilepas")
+                return
+            }
+            mainHandler.postDelayed(this, HOLD_CHECK_MS)
+        }
+    }
+
+    private fun cancelReceive(reason: String) {
+        releaseRequested = true // hentikan pengawas
+        mainHandler.removeCallbacks(holdWatcher)
+
+        val id = endpointId
+        if (id != null && receiverConnected) {
+            sendBytes(id, byteArrayOf(Transfer.MSG_CANCEL))
+        }
+        AirTransferState.log("Batal: $reason (buffer dihapus)")
+
+        rxMeta = null
+        rxChunks.clear()
+        rxKey = null
+
+        mainHandler.postDelayed({ endSession(reason) }, 150L)
+    }
+
     private fun retryDiscovery(reason: String): Boolean {
         if (!isReceiver || receiveRetries >= MAX_RECEIVE_RETRIES) return false
         receiveRetries++
         AirTransferState.log("Ulang pencarian ($receiveRetries/$MAX_RECEIVE_RETRIES): $reason")
 
         connecting = false
+        receiverConnected = false
         endpointId = null
         try {
             client.stopAllEndpoints()
@@ -1225,123 +1438,220 @@ class AirTransferService : Service(), LifecycleOwner {
     private val connectionCallback = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
             endpointId = id
-            AirTransferState.log("Koneksi diminta oleh/ke ${info.endpointName}")
-            // P2P_POINT_TO_POINT: hanya satu koneksi. Berhenti siaran begitu ada yang menghubungi.
-            if (state == AirTransferState.ARMED) {
-                client.stopAdvertising()
+            tl("Koneksi dimulai dengan ${info.endpointName}")
+
+            if (!isReceiver) {
+                // P2P_POINT_TO_POINT: hanya satu koneksi. Berhenti siaran begitu ada yang menghubungi.
+                try {
+                    client.stopAdvertising()
+                } catch (e: Exception) {
+                    Log.w(TAG, "stopAdvertising", e)
+                }
+                resuming = false
+                setState(AirTransferState.TRANSFERRING, "Terhubung, menunggu penerima melepas…")
+                scheduleTimeout(25_000L)
+            } else {
+                setState(
+                    AirTransferState.TRANSFERRING,
+                    if (releaseRequested) "Menghubungkan…" else "Terhubung, menunggu dilepas…"
+                )
             }
-            mainHandler.removeCallbacks(timeoutRunnable)
-            setState(AirTransferState.TRANSFERRING, "Menghubungkan…")
+
             client.acceptConnection(id, payloadCallback)
         }
 
         override fun onConnectionResult(id: String, result: ConnectionResolution) {
-            AirTransferState.log("Hasil koneksi: ${result.status.statusCode}")
+            tl("Hasil koneksi: ${result.status.statusCode}")
+
             if (!result.status.isSuccess) {
-                if (isReceiver && retryDiscovery("koneksi gagal (${result.status.statusCode})")) {
-                    return
+                if (isReceiver) {
+                    if (retryDiscovery("koneksi gagal (${result.status.statusCode})")) return
+                    endSession("Koneksi gagal atau ditolak")
+                } else {
+                    resumeAdvertising("koneksi gagal")
                 }
-                endSession("Koneksi gagal atau ditolak")
                 return
             }
 
             if (isReceiver) {
-                setMessage("Terhubung, menerima file…")
-                scheduleTimeout(60_000L)
+                receiverConnected = true
+                if (releaseRequested) {
+                    setMessage("Terhubung, menerima…")
+                    scheduleTimeout(30_000L)
+                    sendRelease()
+                }
             } else {
-                sendShot(id)
+                trySendPrepared()
             }
         }
 
         override fun onDisconnected(id: String) {
-            if (state == AirTransferState.TRANSFERRING) {
-                endSession("Koneksi terputus sebelum selesai")
+            if (state != AirTransferState.TRANSFERRING) return
+            if (isReceiver) {
+                if (!finalizing) endSession("Koneksi terputus sebelum selesai")
+            } else if (!sendDone) {
+                // Kunci sudah dikirim: penerima selesai dan menutup koneksi lebih dulu.
+                if (keySent && sentMeta) completeSend() else resumeAdvertising("koneksi terputus")
             }
-        }
-    }
-
-    private fun sendShot(id: String) {
-        val link = outgoingLink
-        if (link != null) {
-            try {
-                val payload = Payload.fromBytes(("LINK|" + link).toByteArray(Charsets.UTF_8))
-                outgoingPayloadId = payload.id
-                client.sendPayload(id, payload)
-                setMessage("Mengirim link…")
-                scheduleTimeout(30_000L)
-            } catch (e: Exception) {
-                Log.e(TAG, "kirim link gagal", e)
-                endSession("Gagal mengirim link: ${e.message}")
-            }
-            return
-        }
-
-        val file = shotFile
-        if (file == null || !file.exists()) {
-            endSession("Tangkapan layar tidak ditemukan")
-            return
-        }
-
-        try {
-            val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            val payload = Payload.fromFile(pfd)
-            outgoingPayloadId = payload.id
-            client.sendPayload(id, payload)
-            setMessage("Mengirim…")
-            scheduleTimeout(60_000L)
-        } catch (e: Exception) {
-            Log.e(TAG, "sendPayload gagal", e)
-            endSession("Gagal mengirim: ${e.message}")
         }
     }
 
     private val payloadCallback = object : PayloadCallback() {
         override fun onPayloadReceived(id: String, payload: Payload) {
-            if (payload.type == Payload.Type.FILE || payload.type == Payload.Type.BYTES) {
-                incoming[payload.id] = payload
-            }
+            if (payload.type != Payload.Type.BYTES) return
+            val data = payload.asBytes() ?: return
+            if (data.isEmpty()) return
+
+            if (isReceiver) onReceiverMessage(data) else onSenderMessage(data)
         }
 
         override fun onPayloadTransferUpdate(id: String, update: PayloadTransferUpdate) {
             when (update.status) {
-                PayloadTransferUpdate.Status.IN_PROGRESS -> {
-                    if (update.totalBytes > 0) {
-                        val pct = (update.bytesTransferred * 100 / update.totalBytes).toInt()
-                        setMessage(if (isReceiver) "Menerima $pct%" else "Mengirim $pct%")
-                    }
-                }
-
                 PayloadTransferUpdate.Status.SUCCESS -> {
-                    if (isReceiver) {
-                        val payload = incoming[update.payloadId] ?: return
-                        if (payload.type == Payload.Type.BYTES) {
-                            handleReceivedLink(payload.asBytes())
-                            return
+                    if (!isReceiver && outgoingPending.remove(update.payloadId)) {
+                        if (keySent && sentMeta && outgoingPending.isEmpty() && !sendDone) {
+                            completeSend()
                         }
-                        ioExecutor.execute {
-                            val saved = saveReceived(payload)
-                            val bitmap = saved?.second?.let { decodeReceived(it) }
-                            mainHandler.post { finishReceive(saved, bitmap) }
-                        }
-                    } else if (update.payloadId == outgoingPayloadId) {
-                        if (outgoingLink != null) clearPendingLink()
-                        setMessage("Terkirim")
-                        buzz()
-                        // Beri waktu sebentar agar sisi penerima menyelesaikan penyimpanan.
-                        mainHandler.postDelayed({ endSession("Terkirim") }, 1_000L)
                     }
                 }
 
                 PayloadTransferUpdate.Status.FAILURE,
-                PayloadTransferUpdate.Status.CANCELED -> endSession("Transfer gagal")
+                PayloadTransferUpdate.Status.CANCELED -> {
+                    if (!resuming && !sendDone && !finalizing && state == AirTransferState.TRANSFERRING) {
+                        endSession("Transfer gagal")
+                    }
+                }
 
                 else -> Unit
             }
         }
     }
 
+    private fun onReceiverMessage(data: ByteArray) {
+        when (data[0]) {
+            Transfer.MSG_META -> {
+                val meta = Transfer.parseMeta(data)
+                if (meta == null) {
+                    AirTransferState.log("Meta ditolak")
+                    return
+                }
+                rxMeta = meta
+                tl("Meta diterima (${meta.total} potongan, ${meta.totalBytes / 1024} KB)")
+            }
+
+            Transfer.MSG_CHUNK -> {
+                val chunk = Transfer.parseChunk(data) ?: return
+                rxChunks[chunk.index] = chunk
+
+                val meta = rxMeta
+                if (meta != null) {
+                    if (releaseRequested) {
+                        AirTransferState.message = "Menerima ${rxChunks.size * 100 / meta.total}%"
+                    }
+                    if (rxChunks.size == meta.total) tl("Semua potongan diterima")
+                }
+            }
+
+            Transfer.MSG_KEY -> {
+                val parsed = Transfer.parseKey(data) ?: return
+                rxKeyId = parsed.first
+                rxKey = parsed.second
+                tl("Kunci diterima")
+            }
+
+            else -> return
+        }
+
+        tryFinalize()
+    }
+
+    private fun tryFinalize() {
+        if (finalizing) return
+        val meta = rxMeta ?: return
+        val key = rxKey ?: return
+        if (rxKeyId != meta.id) return
+        if (rxChunks.size != meta.total) return
+
+        finalizing = true
+        tl("Mendekripsi")
+        val snapshot = HashMap(rxChunks)
+
+        ioExecutor.execute {
+            val data = Transfer.decryptAll(meta, key, snapshot)
+            mainHandler.post { onDecrypted(meta.kind, data) }
+        }
+    }
+
+    private fun onDecrypted(kind: Byte, data: ByteArray?) {
+        if (!AirTransferState.running) return
+
+        if (data == null) {
+            endSession("Data rusak atau kunci tidak cocok")
+            return
+        }
+        tl("Dekripsi selesai")
+
+        if (kind == Transfer.KIND_LINK) {
+            handleReceivedLinkUrl(String(data, Charsets.UTF_8))
+            return
+        }
+
+        ioExecutor.execute {
+            val saved = saveImageBytes(data)
+            val bitmap = try {
+                BitmapFactory.decodeByteArray(
+                    data, 0, data.size,
+                    BitmapFactory.Options().apply { inSampleSize = 2 }
+                )
+            } catch (e: Exception) {
+                null
+            }
+            mainHandler.post { finishReceive(saved, bitmap) }
+        }
+    }
+
+    private fun handleReceivedLinkUrl(url: String) {
+        val verdict = LinkPolicy.evaluate(url)
+        if (verdict == LinkPolicy.Verdict.INVALID) {
+            AirTransferState.log("Link ditolak (tidak valid)")
+            mainHandler.postDelayed({ endSession("Link tidak valid ditolak") }, 800L)
+            return
+        }
+
+        hideSpinner()
+        val host = LinkPolicy.hostOf(url) ?: "link"
+        val now = SystemClock.elapsedRealtime()
+        val autoOpen = verdict == LinkPolicy.Verdict.TRUSTED &&
+            now - lastAutoOpenAt > AUTO_OPEN_COOLDOWN_MS
+
+        AirTransferState.receivedLink = url
+        AirTransferState.receivedLinkTime = System.currentTimeMillis()
+        if (autoOpen) {
+            lastAutoOpenAt = now
+        } else {
+            AirTransferState.linkUnseen = true
+        }
+        AirTransferState.log("Link diterima: $host (${if (autoOpen) "dibuka otomatis" else "butuh konfirmasi"})")
+
+        buzz()
+
+        val reveal: () -> Unit = { if (autoOpen) openUrl(url) else openApp() }
+        if (Settings.canDrawOverlays(this)) {
+            val animator = grabAnimator ?: GrabAnimator(this).also { grabAnimator = it }
+            animator.playReceive(makeLinkBitmap(host), reveal)
+        } else {
+            reveal()
+        }
+
+        // Beri waktu sebentar agar pengirim menerima konfirmasi sebelum koneksi ditutup.
+        mainHandler.postDelayed({
+            endSession(if (autoOpen) "Membuka link: $host" else "Link diterima, menunggu konfirmasi")
+        }, 800L)
+    }
+
     private fun finishReceive(saved: Pair<String, String?>?, bitmap: Bitmap?) {
         hideSpinner()
+        tl("Foto tampil")
 
         if (saved == null) {
             endSession("Gagal menyimpan file yang diterima")
@@ -1380,21 +1690,6 @@ class AirTransferService : Service(), LifecycleOwner {
         }
     }
 
-    private fun decodeReceived(uriString: String): Bitmap? {
-        return try {
-            contentResolver.openInputStream(Uri.parse(uriString))?.use { input ->
-                BitmapFactory.decodeStream(
-                    input,
-                    null,
-                    BitmapFactory.Options().apply { inSampleSize = 2 }
-                )
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "decode foto diterima gagal", e)
-            null
-        }
-    }
-
     private fun showSpinner() {
         if (!Settings.canDrawOverlays(this)) return
         val sp = spinner ?: ReceiveSpinner(this).also { spinner = it }
@@ -1405,23 +1700,14 @@ class AirTransferService : Service(), LifecycleOwner {
         spinner?.hide()
     }
 
-    /** Menyimpan file Nearby ke galeri (Pictures/AirTransfer). Mengembalikan (nama, uri). */
-    private fun saveReceived(payload: Payload): Pair<String, String?>? {
-        val nearbyFile = payload.asFile() ?: return null
-        val name = "AirTransfer_${System.currentTimeMillis()}.png"
-
+    /** Menyimpan foto JPEG yang diterima ke galeri (Pictures/AirTransfer). Mengembalikan (nama, uri). */
+    private fun saveImageBytes(data: ByteArray): Pair<String, String?>? {
+        val name = "AirTransfer_${System.currentTimeMillis()}.jpg"
         return try {
-            val source: InputStream? = if (Build.VERSION.SDK_INT >= 29) {
-                nearbyFile.asUri()?.let { contentResolver.openInputStream(it) }
-            } else {
-                nearbyFile.asJavaFile()?.let { FileInputStream(it) }
-            }
-            if (source == null) return null
-
             if (Build.VERSION.SDK_INT >= 29) {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, name)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
                     put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/AirTransfer")
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
@@ -1429,29 +1715,20 @@ class AirTransferService : Service(), LifecycleOwner {
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
                 ) ?: return null
 
-                source.use { input ->
-                    contentResolver.openOutputStream(uri)?.use { out -> input.copyTo(out) }
-                }
+                contentResolver.openOutputStream(uri)?.use { it.write(data) }
 
                 values.clear()
                 values.put(MediaStore.Images.Media.IS_PENDING, 0)
                 contentResolver.update(uri, values, null, null)
-
-                // Hapus salinan sementara milik Nearby (Download/Nearby).
-                try {
-                    nearbyFile.asUri()?.let { contentResolver.delete(it, null, null) }
-                } catch (e: Exception) {
-                    Log.w(TAG, "hapus file sementara Nearby gagal", e)
-                }
                 Pair(name, uri.toString())
             } else {
                 val dir = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir
                 val target = File(dir, name)
-                source.use { input -> FileOutputStream(target).use { out -> input.copyTo(out) } }
+                FileOutputStream(target).use { it.write(data) }
                 Pair(name, "file://" + target.absolutePath)
             }
         } catch (e: Exception) {
-            Log.e(TAG, "saveReceived gagal", e)
+            Log.e(TAG, "saveImageBytes gagal", e)
             null
         }
     }
@@ -1617,9 +1894,9 @@ class AirTransferService : Service(), LifecycleOwner {
             // Bersihkan tangkapan lama.
             dir.listFiles()?.forEach { it.delete() }
 
-            val file = File(dir, "airtransfer_${System.currentTimeMillis()}.png")
+            val file = File(dir, "airtransfer_${System.currentTimeMillis()}.jpg")
             FileOutputStream(file).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
             }
             file
         } catch (e: Exception) {

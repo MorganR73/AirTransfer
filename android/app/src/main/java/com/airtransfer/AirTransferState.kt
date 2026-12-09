@@ -53,7 +53,7 @@ object AirTransferState {
         val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         synchronized(logBuffer) {
             logBuffer.addLast("$stamp $line")
-            while (logBuffer.size > 14) logBuffer.removeFirst()
+            while (logBuffer.size > 24) logBuffer.removeFirst()
         }
     }
 
