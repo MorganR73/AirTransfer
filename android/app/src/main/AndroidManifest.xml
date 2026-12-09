@@ -58,6 +58,21 @@
         </intent-filter>
       </activity>
 
+      <!-- Target "Bagikan": aplikasi lain -> Bagikan -> AirTransfer -->
+      <activity
+        android:name=".ShareReceiverActivity"
+        android:exported="true"
+        android:label="AirTransfer"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar"
+        android:excludeFromRecents="true"
+        android:taskAffinity="">
+        <intent-filter>
+          <action android:name="android.intent.action.SEND" />
+          <category android:name="android.intent.category.DEFAULT" />
+          <data android:mimeType="text/plain" />
+        </intent-filter>
+      </activity>
+
       <service
         android:name=".AirTransferService"
         android:exported="false"

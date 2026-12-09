@@ -39,6 +39,13 @@ object AirTransferState {
     @Volatile var receivedTime = 0L
     @Volatile var receivedUnseen = false
 
+    // Link: pendingLink = siap dikirim (pengirim); receivedLink = diterima (penerima)
+    @Volatile var pendingLink: String? = null
+    @Volatile var pendingLinkAt = 0L
+    @Volatile var receivedLink: String? = null
+    @Volatile var receivedLinkTime = 0L
+    @Volatile var linkUnseen = false
+
     // ---- Log peristiwa singkat (untuk diagnosis di layar aplikasi) ----
     private val logBuffer = ArrayDeque<String>()
 
@@ -90,6 +97,8 @@ object AirTransferState {
         powerMode = "OFF"
         projectionActive = false
         cameraOn = false
+        pendingLink = null
+        pendingLinkAt = 0L
     }
 }
 

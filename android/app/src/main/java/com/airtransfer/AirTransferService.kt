@@ -17,6 +17,10 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
 import android.net.Uri
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -100,6 +104,9 @@ class AirTransferService : Service(), LifecycleOwner {
         const val ACTION_START = "com.airtransfer.START"
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_DATA = "projectionData"
+        const val ACTION_LINK = "com.airtransfer.LINK"
+        const val ACTION_CLEAR_LINK = "com.airtransfer.CLEAR_LINK"
+        const val EXTRA_LINK = "link"
 
         private const val TAG = "AirTransfer"
         private const val CHANNEL_ID = "airtransfer_service"
@@ -118,6 +125,8 @@ class AirTransferService : Service(), LifecycleOwner {
         private const val COOLDOWN_MS = 3_000L
         private const val TRANSITION_WINDOW_MS = 2_000L
         private const val MAX_RECEIVE_RETRIES = 3
+        private const val LINK_TTL_MS = 5 * 60_000L
+        private const val AUTO_OPEN_COOLDOWN_MS = 5_000L
 
         // ---- Hemat daya ----
         private const val ACTIVE_HOLD_MS = 2_500L      // tetap mode AKTIF sekian lama setelah tangan terakhir terlihat
@@ -189,6 +198,12 @@ class AirTransferService : Service(), LifecycleOwner {
     private var isReceiver = false
     private var connecting = false
     private var receiveRetries = 0
+    private var outgoingLink: String? = null
+    private var lastAutoOpenAt = 0L
+    private val expireLinkRunnable = Runnable {
+        AirTransferState.log("Link kedaluwarsa")
+        clearPendingLink()
+    }
     private var endpointId: String? = null
     private var outgoingPayloadId = -1L
     private val incoming = HashMap<Long, Payload>()
@@ -234,6 +249,17 @@ class AirTransferService : Service(), LifecycleOwner {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_LINK -> {
+                if (started) handleSharedLink(intent.getStringExtra(EXTRA_LINK))
+                return START_NOT_STICKY
+            }
+            ACTION_CLEAR_LINK -> {
+                if (started) clearPendingLink()
+                return START_NOT_STICKY
+            }
+        }
+
         if (started) return START_NOT_STICKY
         started = true
 
@@ -855,6 +881,7 @@ class AirTransferService : Service(), LifecycleOwner {
         connecting = false
         endpointId = null
         outgoingPayloadId = -1L
+        outgoingLink = null
         incoming.clear()
         cooldownUntil = SystemClock.elapsedRealtime() + COOLDOWN_MS
 
@@ -863,7 +890,153 @@ class AirTransferService : Service(), LifecycleOwner {
 
     // ---------- FIST: ambil tangkapan layar lalu siaran ----------
 
+    // ---------- Link yang dibagikan dari aplikasi lain ----------
+
+    private fun handleSharedLink(url: String?) {
+        if (url == null || LinkPolicy.evaluate(url) == LinkPolicy.Verdict.INVALID) {
+            Toast.makeText(applicationContext, "AirTransfer: link tidak valid", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val host = LinkPolicy.hostOf(url) ?: "link"
+        AirTransferState.pendingLink = url
+        AirTransferState.pendingLinkAt = System.currentTimeMillis()
+        bubble?.setLinkPending(true)
+        AirTransferState.log("Link dibagikan: $host")
+
+        mainHandler.removeCallbacks(expireLinkRunnable)
+        mainHandler.postDelayed(expireLinkRunnable, LINK_TTL_MS)
+
+        if (state == AirTransferState.IDLE) {
+            setMessage("Link siap dikirim ($host). Buka tangan lalu remas untuk mengirim")
+        }
+        Toast.makeText(applicationContext, "Link siap dikirim ($host)", Toast.LENGTH_SHORT).show()
+
+        // Gestur butuh kamera: nyalakan otomatis kalau masih mati.
+        if (!cameraWanted) startCamera()
+    }
+
+    private fun clearPendingLink() {
+        mainHandler.removeCallbacks(expireLinkRunnable)
+        AirTransferState.pendingLink = null
+        AirTransferState.pendingLinkAt = 0L
+        bubble?.setLinkPending(false)
+        if (state == AirTransferState.IDLE) {
+            setMessage("Kamera aktif. Kirim: tangan terbuka lalu remas. Terima: remas lalu buka tangan.")
+        }
+    }
+
+    private fun beginGrabLink(link: String) {
+        outgoingLink = link
+        shotFile = null
+        val host = LinkPolicy.hostOf(link) ?: "link"
+
+        buzz()
+        AirTransferState.log("Grab link: $host")
+
+        if (Settings.canDrawOverlays(this)) {
+            val animator = grabAnimator ?: GrabAnimator(this).also { grabAnimator = it }
+            animator.play(makeLinkBitmap(host))
+        }
+
+        startAdvertising()
+        setMessage("Link siap dikirim ($host). Bawa kepalan ke perangkat tujuan, lalu buka tangan")
+    }
+
+    /** Kartu biru bertuliskan LINK + nama domain, dipakai sebagai "foto" pada animasi. */
+    private fun makeLinkBitmap(host: String): Bitmap {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels / 2
+        val h = dm.heightPixels / 2
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        paint.shader = LinearGradient(
+            0f, 0f, w.toFloat(), h.toFloat(),
+            0xFF0F172A.toInt(), 0xFF2563EB.toInt(), Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+        paint.shader = null
+
+        paint.color = 0xFFFFFFFF.toInt()
+        paint.textAlign = Paint.Align.CENTER
+        paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        paint.textSize = w * 0.16f
+        canvas.drawText("LINK", w / 2f, h / 2f - w * 0.02f, paint)
+
+        paint.typeface = android.graphics.Typeface.DEFAULT
+        paint.alpha = 220
+        paint.textSize = w * 0.07f
+        canvas.drawText(host.take(22), w / 2f, h / 2f + w * 0.12f, paint)
+        return bmp
+    }
+
+    private fun handleReceivedLink(bytes: ByteArray?) {
+        val text = bytes?.toString(Charsets.UTF_8) ?: ""
+        val url = if (text.startsWith("LINK|")) text.removePrefix("LINK|") else null
+        val verdict = if (url == null) LinkPolicy.Verdict.INVALID else LinkPolicy.evaluate(url)
+
+        if (url == null || verdict == LinkPolicy.Verdict.INVALID) {
+            AirTransferState.log("Link ditolak (tidak valid)")
+            mainHandler.postDelayed({ endSession("Link tidak valid ditolak") }, 800L)
+            return
+        }
+
+        hideSpinner()
+        val host = LinkPolicy.hostOf(url) ?: "link"
+        val now = SystemClock.elapsedRealtime()
+        val autoOpen = verdict == LinkPolicy.Verdict.TRUSTED &&
+            now - lastAutoOpenAt > AUTO_OPEN_COOLDOWN_MS
+
+        AirTransferState.receivedLink = url
+        AirTransferState.receivedLinkTime = System.currentTimeMillis()
+        if (autoOpen) {
+            lastAutoOpenAt = now
+        } else {
+            AirTransferState.linkUnseen = true
+        }
+        AirTransferState.log("Link diterima: $host (${if (autoOpen) "dibuka otomatis" else "butuh konfirmasi"})")
+
+        buzz()
+
+        val reveal: () -> Unit = { if (autoOpen) openUrl(url) else openApp() }
+        if (Settings.canDrawOverlays(this)) {
+            val animator = grabAnimator ?: GrabAnimator(this).also { grabAnimator = it }
+            animator.playReceive(makeLinkBitmap(host), reveal)
+        } else {
+            reveal()
+        }
+
+        // Beri waktu sebentar agar pengirim menerima konfirmasi sebelum koneksi ditutup.
+        mainHandler.postDelayed({
+            endSession(if (autoOpen) "Membuka link: $host" else "Link diterima, menunggu konfirmasi")
+        }, 800L)
+    }
+
+    private fun openUrl(url: String) {
+        try {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Gagal membuka link", e)
+            openApp()
+        }
+    }
+
     private fun beginGrab() {
+        outgoingLink = null
+
+        // Link yang baru dibagikan lebih diutamakan daripada screenshot (tidak butuh rekam layar).
+        val link = AirTransferState.pendingLink
+        if (link != null &&
+            System.currentTimeMillis() - AirTransferState.pendingLinkAt <= LINK_TTL_MS
+        ) {
+            beginGrabLink(link)
+            return
+        }
+
         if (!AirTransferState.projectionActive) {
             cooldownUntil = SystemClock.elapsedRealtime() + COOLDOWN_MS
             setMessage("Rekam layar tidak aktif: perangkat ini hanya bisa menerima")
@@ -1088,6 +1261,21 @@ class AirTransferService : Service(), LifecycleOwner {
     }
 
     private fun sendShot(id: String) {
+        val link = outgoingLink
+        if (link != null) {
+            try {
+                val payload = Payload.fromBytes(("LINK|" + link).toByteArray(Charsets.UTF_8))
+                outgoingPayloadId = payload.id
+                client.sendPayload(id, payload)
+                setMessage("Mengirim link…")
+                scheduleTimeout(30_000L)
+            } catch (e: Exception) {
+                Log.e(TAG, "kirim link gagal", e)
+                endSession("Gagal mengirim link: ${e.message}")
+            }
+            return
+        }
+
         val file = shotFile
         if (file == null || !file.exists()) {
             endSession("Tangkapan layar tidak ditemukan")
@@ -1109,7 +1297,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
     private val payloadCallback = object : PayloadCallback() {
         override fun onPayloadReceived(id: String, payload: Payload) {
-            if (payload.type == Payload.Type.FILE) {
+            if (payload.type == Payload.Type.FILE || payload.type == Payload.Type.BYTES) {
                 incoming[payload.id] = payload
             }
         }
@@ -1126,12 +1314,17 @@ class AirTransferService : Service(), LifecycleOwner {
                 PayloadTransferUpdate.Status.SUCCESS -> {
                     if (isReceiver) {
                         val payload = incoming[update.payloadId] ?: return
+                        if (payload.type == Payload.Type.BYTES) {
+                            handleReceivedLink(payload.asBytes())
+                            return
+                        }
                         ioExecutor.execute {
                             val saved = saveReceived(payload)
                             val bitmap = saved?.second?.let { decodeReceived(it) }
                             mainHandler.post { finishReceive(saved, bitmap) }
                         }
                     } else if (update.payloadId == outgoingPayloadId) {
+                        if (outgoingLink != null) clearPendingLink()
                         setMessage("Terkirim")
                         buzz()
                         // Beri waktu sebentar agar sisi penerima menyelesaikan penyimpanan.

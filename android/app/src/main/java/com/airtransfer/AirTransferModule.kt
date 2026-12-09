@@ -45,6 +45,9 @@ class AirTransferModule(
         map.putDouble("shotTime", AirTransferState.shotTime.toDouble())
         map.putString("receivedName", AirTransferState.receivedName)
         map.putString("receivedUri", AirTransferState.receivedUri)
+        map.putString("pendingLink", AirTransferState.pendingLink)
+        map.putString("receivedLink", AirTransferState.receivedLink)
+        map.putBoolean("linkUnseen", AirTransferState.linkUnseen)
         map.putDouble("receivedTime", AirTransferState.receivedTime.toDouble())
         map.putBoolean("receivedUnseen", AirTransferState.receivedUnseen)
         return map
@@ -67,6 +70,24 @@ class AirTransferModule(
         } catch (e: Exception) {
             promise.reject("OVERLAY_SETTINGS", e.message, e)
         }
+    }
+
+    @ReactMethod
+    fun markLinkSeen(promise: Promise) {
+        AirTransferState.linkUnseen = false
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun clearPendingLink(promise: Promise) {
+        AirTransferState.pendingLink = null
+        if (AirTransferState.running) {
+            reactContext.startService(
+                Intent(reactContext, AirTransferService::class.java)
+                    .setAction(AirTransferService.ACTION_CLEAR_LINK)
+            )
+        }
+        promise.resolve(true)
     }
 
     @ReactMethod

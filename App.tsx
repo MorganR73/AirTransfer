@@ -3,6 +3,7 @@ import {
   View,
   Text,
   Image,
+  Linking,
   Modal,
   StatusBar,
   StyleSheet,
@@ -35,6 +36,9 @@ type Status = {
   receivedUri: string | null;
   receivedTime: number;
   receivedUnseen: boolean;
+  pendingLink: string | null;
+  receivedLink: string | null;
+  linkUnseen: boolean;
 };
 
 type AirTransferNative = {
@@ -46,6 +50,8 @@ type AirTransferNative = {
   stop(): Promise<Status>;
   getStatus(): Promise<Status>;
   markReceivedSeen(): Promise<boolean>;
+  markLinkSeen(): Promise<boolean>;
+  clearPendingLink(): Promise<boolean>;
 };
 
 const Native = NativeModules.AirTransfer as AirTransferNative;
@@ -73,6 +79,9 @@ const INITIAL_STATUS: Status = {
   receivedUri: null,
   receivedTime: 0,
   receivedUnseen: false,
+  pendingLink: null,
+  receivedLink: null,
+  linkUnseen: false,
 };
 
 const STATE_LABEL: Record<string, string> = {
@@ -150,6 +159,7 @@ export default function App() {
   const [status, setStatus] = useState<Status>(INITIAL_STATUS);
   const [busy, setBusy] = useState(false);
   const [viewerUri, setViewerUri] = useState<string | null>(null);
+  const [linkPrompt, setLinkPrompt] = useState<string | null>(null);
   const batteryAsked = useRef(false);
 
   const isActive = status.running;
@@ -168,6 +178,12 @@ export default function App() {
           if (next.receivedUnseen && next.receivedUri) {
             setViewerUri(next.receivedUri);
             Native.markReceivedSeen();
+          }
+
+          // Link dari domain yang belum dipercaya: minta konfirmasi dulu.
+          if (next.linkUnseen && next.receivedLink) {
+            setLinkPrompt(next.receivedLink);
+            Native.markLinkSeen();
           }
         }
       } catch {
@@ -258,6 +274,56 @@ export default function App() {
         barStyle="light-content"
         backgroundColor="#080B14"
       />
+
+      <Modal
+        visible={linkPrompt !== null}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setLinkPrompt(null)}
+      >
+        <View style={styles.linkBackdrop}>
+          <View style={styles.linkCard}>
+            <Text style={styles.linkTitle}>Link diterima</Text>
+            <Text style={styles.linkUrl} numberOfLines={4}>
+              {linkPrompt}
+            </Text>
+            <Text style={styles.linkWarn}>
+              Domain ini belum ada di daftar tepercaya. Buka hanya kalau kamu
+              mengenal pengirimnya.
+            </Text>
+            <View style={styles.linkRow}>
+              <Pressable
+                onPress={() => setLinkPrompt(null)}
+                style={({ pressed }) => [
+                  styles.linkButton,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.linkButtonText}>Abaikan</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  const target = linkPrompt;
+                  setLinkPrompt(null);
+                  if (target) {
+                    Linking.openURL(target).catch(() =>
+                      Alert.alert('AirTransfer', 'Link tidak bisa dibuka.'),
+                    );
+                  }
+                }}
+                style={({ pressed }) => [
+                  styles.linkButton,
+                  styles.linkButtonPrimary,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.linkButtonText}>Buka</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <Modal
         visible={viewerUri !== null}
@@ -362,6 +428,28 @@ export default function App() {
                 {(GESTURE_LABEL[status.gesture] ?? status.gesture).toUpperCase()}
               </Text>
             </View>
+          </View>
+        )}
+
+        {status.pendingLink && (
+          <View style={styles.pendingCard}>
+            <View style={styles.pendingText}>
+              <Text style={styles.pendingLabel}>LINK SIAP DIKIRIM</Text>
+              <Text style={styles.pendingUrl} numberOfLines={1}>
+                {status.pendingLink}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => {
+                Native.clearPendingLink();
+              }}
+              style={({ pressed }) => [
+                styles.pendingButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.pendingButtonText}>Hapus</Text>
+            </Pressable>
           </View>
         )}
 
@@ -712,5 +800,91 @@ const styles = StyleSheet.create({
     fontSize: 10,
     lineHeight: 15,
     fontFamily: 'monospace',
+  },
+  pendingCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 18,
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: '#1E1B0F',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+  },
+  pendingText: {
+    flex: 1,
+  },
+  pendingLabel: {
+    color: '#F59E0B',
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  pendingUrl: {
+    color: '#E2E8F0',
+    fontSize: 12,
+    marginTop: 4,
+  },
+  pendingButton: {
+    marginLeft: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    backgroundColor: '#292524',
+  },
+  pendingButtonText: {
+    color: '#F59E0B',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  linkBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  linkCard: {
+    width: '100%',
+    borderRadius: 20,
+    padding: 20,
+    backgroundColor: '#0F172A',
+    borderWidth: 1,
+    borderColor: '#242D40',
+  },
+  linkTitle: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  linkUrl: {
+    color: '#93C5FD',
+    fontSize: 13,
+    marginTop: 12,
+  },
+  linkWarn: {
+    color: '#94A3B8',
+    fontSize: 12,
+    marginTop: 12,
+    lineHeight: 18,
+  },
+  linkRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 18,
+  },
+  linkButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 22,
+    borderRadius: 999,
+    backgroundColor: '#1E293B',
+  },
+  linkButtonPrimary: {
+    backgroundColor: '#2563EB',
+  },
+  linkButtonText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
 });

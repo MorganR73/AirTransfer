@@ -128,6 +128,15 @@ class AirBubble(
         view?.invalidate()
     }
 
+    /** Lingkar bubble berwarna kuning kalau ada link yang siap dikirim. */
+    fun setLinkPending(pending: Boolean) {
+        background.setStroke(
+            (2 * density).toInt(),
+            if (pending) 0xFFF59E0B.toInt() else Color.WHITE
+        )
+        view?.invalidate()
+    }
+
     fun hide() {
         val v = view ?: return
         try {
