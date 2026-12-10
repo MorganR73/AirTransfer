@@ -111,7 +111,13 @@ class AirTransferService : Service(), LifecycleOwner {
         private const val TAG = "AirTransfer"
         private const val CHANNEL_ID = "airtransfer_service"
         private const val NOTIF_ID = 4201
-        private const val SERVICE_ID = "com.airtransfer.nearby.v1"
+        // v2: strategi Nearby berubah (P2P_STAR), tidak kompatibel dengan versi lama.
+        private const val SERVICE_ID = "com.airtransfer.nearby.v2"
+
+        // ---- Pengirim sebagai hub: beberapa penerima boleh tersambung lebih dulu ----
+        private const val MAX_PEERS = 3          // maksimal penerima yang disambungkan bersamaan
+        private const val PRESEND_MAX = 3        // maksimal penerima yang sudah diberi potongan terenkripsi sebelum 'lepas'
+        private const val TIE_WINDOW_MS = 300L   // tunggu sinyal lepas lain sebelum memilih pemenang
 
         // Skor "keterbukaan" tangan 0..1 (0 = kepalan, 1 = telapak terbuka) dengan histeresis.
         private const val OPEN_HIGH = 0.70f
@@ -206,17 +212,25 @@ class AirTransferService : Service(), LifecycleOwner {
         AirTransferState.log("Link kedaluwarsa")
         clearPendingLink()
     }
-    private var endpointId: String? = null
+    private var endpointId: String? = null // penerima: satu pengirim (spoke)
     private val incoming = HashMap<Long, Payload>()
 
-    // --- sesi pengirim ---
+    // --- sesi pengirim (hub) ---
+    private class Peer(val id: String, val joinedAt: Long) {
+        var connected = false
+        var sentMeta = false
+        var keySent = false
+        var releaseAt = 0L
+        val pending = HashSet<Long>()
+    }
+
+    private val peers = LinkedHashMap<String, Peer>()
+    private var selectedPeer: String? = null
+    private var decisionPosted = false
+    private val decideRunnable = Runnable { decideWinner() }
     private var prepared: Transfer.Prepared? = null
-    private var sentMeta = false
-    private var keySent = false
-    private var releaseReceived = false
     private var sendDone = false
     private var resuming = false
-    private val outgoingPending = HashSet<Long>()
 
     // --- sesi penerima ---
     private var rxMeta: Transfer.Meta? = null
@@ -919,11 +933,11 @@ class AirTransferService : Service(), LifecycleOwner {
         resuming = false
 
         prepared = null
-        sentMeta = false
-        keySent = false
-        releaseReceived = false
+        mainHandler.removeCallbacks(decideRunnable)
+        peers.clear()
+        selectedPeer = null
+        decisionPosted = false
         sendDone = false
-        outgoingPending.clear()
 
         rxMeta = null
         rxChunks.clear()
@@ -1173,7 +1187,8 @@ class AirTransferService : Service(), LifecycleOwner {
             localName,
             SERVICE_ID,
             connectionCallback,
-            AdvertisingOptions.Builder().setStrategy(Strategy.P2P_POINT_TO_POINT).build()
+            // STAR: pengirim = hub yang boleh menerima beberapa penerima sekaligus.
+            AdvertisingOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
         ).addOnSuccessListener {
             tl("Siaran aktif")
         }.addOnFailureListener { e ->
@@ -1182,14 +1197,37 @@ class AirTransferService : Service(), LifecycleOwner {
         }
     }
 
-    /** Penerima batal / koneksi putus: selama jendela siaran masih ada, siaran dilanjutkan. */
-    private fun resumeAdvertising(reason: String) {
-        val remaining = ARMED_TIMEOUT_MS - (SystemClock.elapsedRealtime() - armedAt)
-        val canResume = !isReceiver && prepared != null && remaining > 3_000L
-        AirTransferState.log("Penerima keluar ($reason)" + if (canResume) ", siaran dilanjutkan" else "")
+    private fun remainingArmedMs(): Long =
+        ARMED_TIMEOUT_MS - (SystemClock.elapsedRealtime() - armedAt)
 
-        val id = endpointId
-        if (id != null) {
+    /** Penerima non-pemenang keluar: cukup dilepas dari daftar, siaran tetap berjalan. */
+    private fun dropPeer(id: String, reason: String) {
+        peers.remove(id)
+        try {
+            client.disconnectFromEndpoint(id)
+        } catch (e: Exception) {
+            Log.w(TAG, "disconnect", e)
+        }
+        AirTransferState.log("Penerima keluar ($reason), tersisa ${peers.size}")
+
+        if (peers.isEmpty() && selectedPeer == null && state == AirTransferState.TRANSFERRING) {
+            val remaining = remainingArmedMs()
+            if (remaining <= 3_000L) {
+                endSession(reason)
+                return
+            }
+            setState(AirTransferState.ARMED, "Siap dikirim. Bawa kepalan ke perangkat tujuan, lalu buka tangan")
+            scheduleTimeout(remaining)
+        }
+    }
+
+    /** Penerima TERPILIH batal / putus: siaran dilanjutkan selama jendela siaran masih ada. */
+    private fun resumeAdvertising(reason: String) {
+        val remaining = remainingArmedMs()
+        val canResume = !isReceiver && prepared != null && remaining > 3_000L
+        AirTransferState.log("Penerima terpilih keluar ($reason)" + if (canResume) ", siaran dilanjutkan" else "")
+
+        selectedPeer?.let { id ->
             try {
                 client.disconnectFromEndpoint(id)
             } catch (e: Exception) {
@@ -1203,15 +1241,14 @@ class AirTransferService : Service(), LifecycleOwner {
         }
 
         resuming = true
-        endpointId = null
-        sentMeta = false
-        keySent = false
-        releaseReceived = false
+        mainHandler.removeCallbacks(decideRunnable)
+        peers.clear()
+        selectedPeer = null
+        decisionPosted = false
         sendDone = false
-        outgoingPending.clear()
 
         setState(AirTransferState.ARMED, "Siap dikirim. Bawa kepalan ke perangkat tujuan, lalu buka tangan")
-        launchAdvertising()
+        launchAdvertising() // siaran dihentikan saat pemenang dipilih
         scheduleTimeout(remaining)
     }
 
@@ -1220,52 +1257,110 @@ class AirTransferService : Service(), LifecycleOwner {
         client.sendPayload(id, payload).addOnFailureListener { e ->
             Log.e(TAG, "sendPayload gagal", e)
             mainHandler.post {
-                if (state == AirTransferState.TRANSFERRING && !resuming && !sendDone && !finalizing) {
-                    endSession("Gagal mengirim: ${e.message}")
+                if (isReceiver) {
+                    if (state == AirTransferState.TRANSFERRING && !resuming && !sendDone && !finalizing) {
+                        endSession("Gagal mengirim: ${e.message}")
+                    }
+                } else if (id == selectedPeer) {
+                    if (state == AirTransferState.TRANSFERRING && !resuming && !sendDone) {
+                        endSession("Gagal mengirim: ${e.message}")
+                    }
+                } else if (peers.containsKey(id)) {
+                    dropPeer(id, "kirim gagal")
                 }
             }
         }
         return payload.id
     }
 
-    /** Potongan terenkripsi langsung dikirim begitu koneksi ada, tanpa menunggu tangan dilepas. */
+    /** Semua penerima yang sudah tersambung diberi potongan terenkripsi (sebatas PRESEND_MAX; pemenang selalu). */
     private fun trySendPrepared() {
-        if (isReceiver || sentMeta) return
-        val id = endpointId ?: return
-        val p = prepared ?: return
-
-        sentMeta = true
-        outgoingPending.add(sendBytes(id, Transfer.metaMessage(p)))
-        for (chunk in p.chunks) {
-            outgoingPending.add(sendBytes(id, chunk))
+        if (isReceiver) return
+        for (peer in peers.values.toList()) {
+            trySendPrepared(peer, force = peer.id == selectedPeer)
         }
-        tl("Potongan masuk antrean kirim (${p.chunks.size})")
-
-        if (releaseReceived) sendKey()
     }
 
-    private fun sendKey() {
-        if (keySent || !sentMeta) return
-        val id = endpointId ?: return
+    /** Potongan terenkripsi langsung dikirim begitu koneksi ada, tanpa menunggu tangan dilepas. KUNCI belum. */
+    private fun trySendPrepared(peer: Peer, force: Boolean = false) {
+        if (isReceiver || !peer.connected || peer.sentMeta) return
+        val p = prepared ?: return
+        if (!force && peers.values.count { it.sentMeta } >= PRESEND_MAX) return
+
+        peer.sentMeta = true
+        peer.pending.add(sendBytes(peer.id, Transfer.metaMessage(p)))
+        for (chunk in p.chunks) {
+            peer.pending.add(sendBytes(peer.id, chunk))
+        }
+        tl("Potongan masuk antrean kirim (${p.chunks.size}) ke ${peers.size} penerima")
+
+        if (peer.id == selectedPeer) sendKey(peer)
+    }
+
+    private fun sendKey(peer: Peer) {
+        if (peer.keySent || !peer.sentMeta) return
         val p = prepared ?: return
 
-        keySent = true
-        outgoingPending.add(sendBytes(id, Transfer.keyMessage(p)))
-        tl("Kunci dikirim")
+        peer.keySent = true
+        peer.pending.add(sendBytes(peer.id, Transfer.keyMessage(p)))
+        tl("Kunci dikirim ke penerima terpilih")
     }
 
-    private fun onSenderMessage(data: ByteArray) {
+    private fun onSenderMessage(id: String, data: ByteArray) {
+        val peer = peers[id] ?: return
         when (data[0]) {
             Transfer.MSG_RELEASE -> {
-                releaseReceived = true
+                if (selectedPeer != null) return
+                peer.releaseAt = SystemClock.elapsedRealtime()
                 tl("Sinyal lepas diterima")
-                setMessage("Mengirim…")
-                scheduleTimeout(30_000L)
-                sendKey()
+                if (!decisionPosted) {
+                    decisionPosted = true
+                    mainHandler.postDelayed(decideRunnable, TIE_WINDOW_MS)
+                }
             }
 
-            Transfer.MSG_CANCEL -> resumeAdvertising("penerima membatalkan")
+            Transfer.MSG_CANCEL -> {
+                if (id == selectedPeer) resumeAdvertising("penerima membatalkan")
+                else dropPeer(id, "penerima membatalkan")
+            }
         }
+    }
+
+    /**
+     * Pilih pemenang di antara penerima yang sudah 'lepas' dalam jendela TIE_WINDOW_MS.
+     * Seri: yang tersambung lebih dulu (kepalannya tiba lebih awal) menang.
+     * Kunci HANYA dikirim ke pemenang; penerima lain diputus dan hanya memegang data terenkripsi.
+     */
+    private fun decideWinner() {
+        decisionPosted = false
+        if (selectedPeer != null || isReceiver) return
+
+        val winner = peers.values
+            .filter { it.connected && it.releaseAt > 0L }
+            .minByOrNull { it.joinedAt } ?: return
+
+        selectedPeer = winner.id
+        tl("Penerima terpilih dari ${peers.size} koneksi")
+
+        try {
+            client.stopAdvertising()
+        } catch (e: Exception) {
+            Log.w(TAG, "stopAdvertising", e)
+        }
+        for (other in peers.values.filter { it.id != winner.id }) {
+            try {
+                client.disconnectFromEndpoint(other.id)
+            } catch (e: Exception) {
+                Log.w(TAG, "disconnect", e)
+            }
+        }
+        peers.keys.retainAll { it == winner.id }
+
+        setMessage("Mengirim…")
+        scheduleTimeout(30_000L)
+
+        trySendPrepared(winner, force = true) // bila belum sempat diberi potongan
+        sendKey(winner)
     }
 
     private fun completeSend() {
@@ -1317,7 +1412,7 @@ class AirTransferService : Service(), LifecycleOwner {
         client.startDiscovery(
             SERVICE_ID,
             discoveryCallback,
-            DiscoveryOptions.Builder().setStrategy(Strategy.P2P_POINT_TO_POINT).build()
+            DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
         ).addOnSuccessListener {
             tl("Pencarian aktif")
         }.addOnFailureListener { e ->
@@ -1406,7 +1501,7 @@ class AirTransferService : Service(), LifecycleOwner {
         client.startDiscovery(
             SERVICE_ID,
             discoveryCallback,
-            DiscoveryOptions.Builder().setStrategy(Strategy.P2P_POINT_TO_POINT).build()
+            DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
         ).addOnFailureListener { e ->
             Log.e(TAG, "startDiscovery ulang gagal", e)
             endSession("Pencarian Nearby gagal: ${e.message}")
@@ -1437,26 +1532,30 @@ class AirTransferService : Service(), LifecycleOwner {
 
     private val connectionCallback = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
-            endpointId = id
-            tl("Koneksi dimulai dengan ${info.endpointName}")
-
             if (!isReceiver) {
-                // P2P_POINT_TO_POINT: hanya satu koneksi. Berhenti siaran begitu ada yang menghubungi.
-                try {
-                    client.stopAdvertising()
-                } catch (e: Exception) {
-                    Log.w(TAG, "stopAdvertising", e)
+                // Pengirim (hub STAR): terima beberapa penerima, hentikan setelah pemenang dipilih.
+                if (selectedPeer != null || sendDone || peers.size >= MAX_PEERS) {
+                    client.rejectConnection(id)
+                    return
                 }
+                peers[id] = Peer(id, SystemClock.elapsedRealtime())
+                tl("Koneksi dimulai dengan ${info.endpointName} (${peers.size}/$MAX_PEERS)")
                 resuming = false
-                setState(AirTransferState.TRANSFERRING, "Terhubung, menunggu penerima melepas…")
-                scheduleTimeout(25_000L)
-            } else {
                 setState(
                     AirTransferState.TRANSFERRING,
-                    if (releaseRequested) "Menghubungkan…" else "Terhubung, menunggu dilepas…"
+                    "Terhubung (${peers.size}), menunggu penerima melepas…"
                 )
+                scheduleTimeout(25_000L)
+                client.acceptConnection(id, payloadCallback)
+                return
             }
 
+            endpointId = id
+            tl("Koneksi dimulai dengan ${info.endpointName}")
+            setState(
+                AirTransferState.TRANSFERRING,
+                if (releaseRequested) "Menghubungkan…" else "Terhubung, menunggu dilepas…"
+            )
             client.acceptConnection(id, payloadCallback)
         }
 
@@ -1467,8 +1566,10 @@ class AirTransferService : Service(), LifecycleOwner {
                 if (isReceiver) {
                     if (retryDiscovery("koneksi gagal (${result.status.statusCode})")) return
                     endSession("Koneksi gagal atau ditolak")
-                } else {
+                } else if (id == selectedPeer) {
                     resumeAdvertising("koneksi gagal")
+                } else {
+                    dropPeer(id, "koneksi gagal")
                 }
                 return
             }
@@ -1481,17 +1582,27 @@ class AirTransferService : Service(), LifecycleOwner {
                     sendRelease()
                 }
             } else {
-                trySendPrepared()
+                peers[id]?.let {
+                    it.connected = true
+                    trySendPrepared(it)
+                }
             }
         }
 
         override fun onDisconnected(id: String) {
-            if (state != AirTransferState.TRANSFERRING) return
             if (isReceiver) {
+                if (state != AirTransferState.TRANSFERRING) return
                 if (!finalizing) endSession("Koneksi terputus sebelum selesai")
-            } else if (!sendDone) {
+                return
+            }
+
+            val peer = peers[id] ?: return
+            if (sendDone) return
+            if (id == selectedPeer) {
                 // Kunci sudah dikirim: penerima selesai dan menutup koneksi lebih dulu.
-                if (keySent && sentMeta) completeSend() else resumeAdvertising("koneksi terputus")
+                if (peer.keySent && peer.sentMeta) completeSend() else resumeAdvertising("koneksi terputus")
+            } else {
+                dropPeer(id, "koneksi terputus")
             }
         }
     }
@@ -1502,21 +1613,26 @@ class AirTransferService : Service(), LifecycleOwner {
             val data = payload.asBytes() ?: return
             if (data.isEmpty()) return
 
-            if (isReceiver) onReceiverMessage(data) else onSenderMessage(data)
+            if (isReceiver) onReceiverMessage(data) else onSenderMessage(id, data)
         }
 
         override fun onPayloadTransferUpdate(id: String, update: PayloadTransferUpdate) {
             when (update.status) {
                 PayloadTransferUpdate.Status.SUCCESS -> {
-                    if (!isReceiver && outgoingPending.remove(update.payloadId)) {
-                        if (keySent && sentMeta && outgoingPending.isEmpty() && !sendDone) {
-                            completeSend()
-                        }
+                    if (isReceiver) return
+                    val peer = peers[id] ?: return
+                    if (peer.pending.remove(update.payloadId) &&
+                        id == selectedPeer && peer.keySent && peer.sentMeta &&
+                        peer.pending.isEmpty() && !sendDone
+                    ) {
+                        completeSend()
                     }
                 }
 
                 PayloadTransferUpdate.Status.FAILURE,
                 PayloadTransferUpdate.Status.CANCELED -> {
+                    // Penerima non-pemenang diputus sengaja, payload-nya ikut batal: bukan kegagalan sesi.
+                    if (!isReceiver && id != selectedPeer) return
                     if (!resuming && !sendDone && !finalizing && state == AirTransferState.TRANSFERRING) {
                         endSession("Transfer gagal")
                     }
