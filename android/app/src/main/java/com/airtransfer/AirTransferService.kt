@@ -136,6 +136,7 @@ class AirTransferService : Service(), LifecycleOwner {
         private const val HOLD_CHECK_MS = 300L
         private const val JPEG_QUALITY = 88
         private const val AUTO_OPEN_COOLDOWN_MS = 5_000L
+        private const val PALM_LOST_MS = 700L // telapak hilang selama ini -> "..." disembunyikan
 
         // ---- Hemat daya ----
         private const val ACTIVE_HOLD_MS = 2_500L      // tetap mode AKTIF sekian lama setelah tangan terakhir terlihat
@@ -166,7 +167,8 @@ class AirTransferService : Service(), LifecycleOwner {
     private var cameraWanted = false
     private var bubble: AirBubble? = null
     private var grabAnimator: GrabAnimator? = null
-    private var spinner: ReceiveSpinner? = null
+    private var indicator: StatusIndicator? = null
+    @Volatile private var palmDots = false
     private var landmarker: HandLandmarker? = null
 
     private var smoothOpenness = -1f
@@ -221,6 +223,8 @@ class AirTransferService : Service(), LifecycleOwner {
         var sentMeta = false
         var keySent = false
         var releaseAt = 0L
+        var queued = 0   // jumlah payload yang diantrekan ke penerima ini
+        var done = 0     // yang sudah selesai terkirim
         val pending = HashSet<Long>()
     }
 
@@ -450,8 +454,8 @@ class AirTransferService : Service(), LifecycleOwner {
         bubble = null
         grabAnimator?.cancel()
         grabAnimator = null
-        spinner?.hide()
-        spinner = null
+        indicator?.hide()
+        indicator = null
 
         analysisExecutor.shutdownNow()
         try {
@@ -844,6 +848,7 @@ class AirTransferService : Service(), LifecycleOwner {
                         }
                     }
                     lastOpenAt = now
+                    if (!palmDots && state == AirTransferState.IDLE) mainHandler.post { onPalmVisible() }
                 }
             }
 
@@ -953,7 +958,7 @@ class AirTransferService : Service(), LifecycleOwner {
     private fun endSession(text: String) {
         mainHandler.removeCallbacks(timeoutRunnable)
         mainHandler.removeCallbacks(holdWatcher)
-        hideSpinner()
+        hideIndicator()
         AirTransferState.log("Sesi selesai: $text")
         try {
             client.stopAdvertising()
@@ -1005,33 +1010,9 @@ class AirTransferService : Service(), LifecycleOwner {
         }
     }
 
-    private fun makeLinkBitmap(host: String): Bitmap {
-        val dm = resources.displayMetrics
-        val w = dm.widthPixels / 2
-        val h = dm.heightPixels / 2
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-        paint.shader = LinearGradient(
-            0f, 0f, w.toFloat(), h.toFloat(),
-            0xFF0F172A.toInt(), 0xFF2563EB.toInt(), Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
-        paint.shader = null
-
-        paint.color = 0xFFFFFFFF.toInt()
-        paint.textAlign = Paint.Align.CENTER
-        paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
-        paint.textSize = w * 0.16f
-        canvas.drawText("LINK", w / 2f, h / 2f - w * 0.02f, paint)
-
-        paint.typeface = android.graphics.Typeface.DEFAULT
-        paint.alpha = 220
-        paint.textSize = w * 0.07f
-        canvas.drawText(host.take(22), w / 2f, h / 2f + w * 0.12f, paint)
-        return bmp
-    }
+    /** Kartu logo platform (TikTok, Instagram, Facebook, YouTube; lainnya ikon rantai) untuk animasi link. */
+    private fun makeLinkBitmap(url: String): Bitmap =
+        LinkLogos.makeCard(this, LinkLogos.platformOf(LinkPolicy.hostOf(url)))
 
     private fun openUrl(url: String) {
         try {
@@ -1135,7 +1116,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
         if (Settings.canDrawOverlays(this)) {
             val animator = grabAnimator ?: GrabAnimator(this).also { grabAnimator = it }
-            animator.play(makeLinkBitmap(host))
+            animator.play(makeLinkBitmap(link), fromFullscreen = false)
         }
 
         startAdvertising()
@@ -1177,6 +1158,7 @@ class AirTransferService : Service(), LifecycleOwner {
         armedAt = SystemClock.elapsedRealtime()
         isReceiver = false
         setState(AirTransferState.ARMED, "Siap dikirim. Buka tangan di depan perangkat tujuan")
+        showDots()
 
         launchAdvertising()
         scheduleTimeout(ARMED_TIMEOUT_MS)
@@ -1217,6 +1199,7 @@ class AirTransferService : Service(), LifecycleOwner {
                 return
             }
             setState(AirTransferState.ARMED, "Siap dikirim. Bawa kepalan ke perangkat tujuan, lalu buka tangan")
+            showDots()
             scheduleTimeout(remaining)
         }
     }
@@ -1248,6 +1231,7 @@ class AirTransferService : Service(), LifecycleOwner {
         sendDone = false
 
         setState(AirTransferState.ARMED, "Siap dikirim. Bawa kepalan ke perangkat tujuan, lalu buka tangan")
+        showDots()
         launchAdvertising() // siaran dihentikan saat pemenang dipilih
         scheduleTimeout(remaining)
     }
@@ -1292,6 +1276,7 @@ class AirTransferService : Service(), LifecycleOwner {
         for (chunk in p.chunks) {
             peer.pending.add(sendBytes(peer.id, chunk))
         }
+        peer.queued += 1 + p.chunks.size
         tl("Potongan masuk antrean kirim (${p.chunks.size}) ke ${peers.size} penerima")
 
         if (peer.id == selectedPeer) sendKey(peer)
@@ -1303,6 +1288,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
         peer.keySent = true
         peer.pending.add(sendBytes(peer.id, Transfer.keyMessage(p)))
+        peer.queued += 1
         tl("Kunci dikirim ke penerima terpilih")
     }
 
@@ -1361,6 +1347,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
         trySendPrepared(winner, force = true) // bila belum sempat diberi potongan
         sendKey(winner)
+        updateSendProgress(winner)
     }
 
     private fun completeSend() {
@@ -1399,10 +1386,8 @@ class AirTransferService : Service(), LifecycleOwner {
         releaseRequested = releaseNow
         receiveRetries = 0
 
-        if (releaseNow) {
-            buzz()
-            showSpinner()
-        }
+        if (releaseNow) buzz()
+        showDots()
         setState(
             AirTransferState.RECEIVING,
             if (releaseNow) "Mencari pengirim di dekat sini…" else "Menyiapkan koneksi…"
@@ -1435,7 +1420,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
         tl("Lepas terdeteksi")
         buzz()
-        showSpinner()
+        updateReceiveIndicator()
         setMessage(if (receiverConnected) "Menerima…" else "Mencari pengirim di dekat sini…")
         scheduleTimeout(30_000L)
 
@@ -1497,6 +1482,7 @@ class AirTransferService : Service(), LifecycleOwner {
         }
 
         setState(AirTransferState.RECEIVING, "Mencari pengirim di dekat sini…")
+        showDots()
 
         client.startDiscovery(
             SERVICE_ID,
@@ -1545,6 +1531,7 @@ class AirTransferService : Service(), LifecycleOwner {
                     AirTransferState.TRANSFERRING,
                     "Terhubung (${peers.size}), menunggu penerima melepas…"
                 )
+                if (selectedPeer == null) showSpinner()
                 scheduleTimeout(25_000L)
                 client.acceptConnection(id, payloadCallback)
                 return
@@ -1556,6 +1543,7 @@ class AirTransferService : Service(), LifecycleOwner {
                 AirTransferState.TRANSFERRING,
                 if (releaseRequested) "Menghubungkan…" else "Terhubung, menunggu dilepas…"
             )
+            updateReceiveIndicator()
             client.acceptConnection(id, payloadCallback)
         }
 
@@ -1621,8 +1609,10 @@ class AirTransferService : Service(), LifecycleOwner {
                 PayloadTransferUpdate.Status.SUCCESS -> {
                     if (isReceiver) return
                     val peer = peers[id] ?: return
-                    if (peer.pending.remove(update.payloadId) &&
-                        id == selectedPeer && peer.keySent && peer.sentMeta &&
+                    if (!peer.pending.remove(update.payloadId)) return
+                    peer.done++
+                    updateSendProgress(peer)
+                    if (id == selectedPeer && peer.keySent && peer.sentMeta &&
                         peer.pending.isEmpty() && !sendDone
                     ) {
                         completeSend()
@@ -1653,6 +1643,7 @@ class AirTransferService : Service(), LifecycleOwner {
                 }
                 rxMeta = meta
                 tl("Meta diterima (${meta.total} potongan, ${meta.totalBytes / 1024} KB)")
+                if (releaseRequested) updateReceiveIndicator()
             }
 
             Transfer.MSG_CHUNK -> {
@@ -1663,6 +1654,7 @@ class AirTransferService : Service(), LifecycleOwner {
                 if (meta != null) {
                     if (releaseRequested) {
                         AirTransferState.message = "Menerima ${rxChunks.size * 100 / meta.total}%"
+                        updateReceiveIndicator()
                     }
                     if (rxChunks.size == meta.total) tl("Semua potongan diterima")
                 }
@@ -1734,7 +1726,7 @@ class AirTransferService : Service(), LifecycleOwner {
             return
         }
 
-        hideSpinner()
+        hideIndicator()
         val host = LinkPolicy.hostOf(url) ?: "link"
         val now = SystemClock.elapsedRealtime()
         val autoOpen = verdict == LinkPolicy.Verdict.TRUSTED &&
@@ -1754,7 +1746,7 @@ class AirTransferService : Service(), LifecycleOwner {
         val reveal: () -> Unit = { if (autoOpen) openUrl(url) else openApp() }
         if (Settings.canDrawOverlays(this)) {
             val animator = grabAnimator ?: GrabAnimator(this).also { grabAnimator = it }
-            animator.playReceive(makeLinkBitmap(host), reveal)
+            animator.playReceive(makeLinkBitmap(url), fullscreen = false, onReveal = reveal)
         } else {
             reveal()
         }
@@ -1766,7 +1758,7 @@ class AirTransferService : Service(), LifecycleOwner {
     }
 
     private fun finishReceive(saved: Pair<String, String?>?, bitmap: Bitmap?) {
-        hideSpinner()
+        hideIndicator()
         tl("Foto tampil")
 
         if (saved == null) {
@@ -1806,14 +1798,75 @@ class AirTransferService : Service(), LifecycleOwner {
         }
     }
 
-    private fun showSpinner() {
-        if (!Settings.canDrawOverlays(this)) return
-        val sp = spinner ?: ReceiveSpinner(this).also { spinner = it }
-        sp.show()
+    // ---------- Indikator di bawah kamera: "..." -> spinner -> progress ----------
+
+    private fun statusIndicator(): StatusIndicator? {
+        if (!Settings.canDrawOverlays(this)) return null
+        return indicator ?: StatusIndicator(this).also { indicator = it }
     }
 
-    private fun hideSpinner() {
-        spinner?.hide()
+    private fun showDots() {
+        statusIndicator()?.showDots()
+    }
+
+    private fun showSpinner() {
+        statusIndicator()?.showSpinner()
+    }
+
+    private fun showProgress(fraction: Float) {
+        statusIndicator()?.showProgress(fraction)
+    }
+
+    private fun hideIndicator() {
+        palmDots = false
+        indicator?.hide()
+    }
+
+    /** Penerima: spinner saat terhubung; progress setelah tangan dibuka, mulai dari persen yang sudah masuk. */
+    private fun updateReceiveIndicator() {
+        val meta = rxMeta
+        if (releaseRequested && meta != null && meta.total > 0) {
+            showProgress(rxChunks.size.toFloat() / meta.total)
+        } else {
+            showSpinner()
+        }
+    }
+
+    /** Pengirim: progress dihitung dari jumlah payload yang sudah selesai terkirim ke penerima terpilih. */
+    private fun updateSendProgress(peer: Peer) {
+        if (peer.id != selectedPeer) return
+        showProgress(if (peer.queued == 0) 0f else peer.done.toFloat() / peer.queued)
+    }
+
+    // ---------- Telapak terlihat (pengirim): "..." langsung muncul ----------
+
+    private val palmWatcher = object : Runnable {
+        override fun run() {
+            if (!palmDots) return
+            if (state != AirTransferState.IDLE) {
+                // Sesi sudah berjalan dan mengambil alih indikator.
+                palmDots = false
+                return
+            }
+            if (SystemClock.elapsedRealtime() - lastOpenAt > PALM_LOST_MS) {
+                hideIndicator()
+                return
+            }
+            mainHandler.postDelayed(this, 200L)
+        }
+    }
+
+    private fun onPalmVisible() {
+        if (!AirTransferState.running || palmDots || state != AirTransferState.IDLE) return
+        if (SystemClock.elapsedRealtime() < cooldownUntil) return
+
+        val linkReady = AirTransferState.pendingLink != null &&
+            System.currentTimeMillis() - AirTransferState.pendingLinkAt <= LINK_TTL_MS
+        if (!linkReady && !AirTransferState.projectionActive) return // perangkat ini hanya bisa menerima
+
+        palmDots = true
+        showDots()
+        mainHandler.postDelayed(palmWatcher, 200L)
     }
 
     /** Menyimpan foto JPEG yang diterima ke galeri (Pictures/AirTransfer). Mengembalikan (nama, uri). */
