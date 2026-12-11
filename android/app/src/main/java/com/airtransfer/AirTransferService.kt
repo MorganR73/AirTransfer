@@ -1832,7 +1832,15 @@ class AirTransferService : Service(), LifecycleOwner {
 
         // Diagnosis: seberapa cepat jalur yang dipakai Nearby (Bluetooth lambat, Wi-Fi cepat) dan kapan naik.
         override fun onBandwidthChanged(id: String, info: BandwidthInfo) {
-            tl("Kualitas jalur berubah: ${info.quality} (makin besar makin cepat)")
+            // Nama getter-nya tidak dipastikan di versi Nearby ini, jadi dibaca lewat refleksi.
+            val detail = try {
+                info.javaClass.methods
+                    .filter { it.parameterCount == 0 && it.name.startsWith("get") && it.name != "getClass" }
+                    .joinToString { "${it.name.removePrefix("get")}=${it.invoke(info)}" }
+            } catch (e: Exception) {
+                info.toString()
+            }
+            tl("Kualitas jalur berubah: $detail")
         }
 
         override fun onDisconnected(id: String) {
