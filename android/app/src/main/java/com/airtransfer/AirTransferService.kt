@@ -1830,17 +1830,10 @@ class AirTransferService : Service(), LifecycleOwner {
             }
         }
 
-        // Diagnosis: seberapa cepat jalur yang dipakai Nearby (Bluetooth lambat, Wi-Fi cepat) dan kapan naik.
+        // Diagnosis: Nearby memanggil ini saat jalur data berganti (mis. Bluetooth -> Wi-Fi).
+        // Waktu munculnya baris log ini menunjukkan kapan jalur cepat aktif.
         override fun onBandwidthChanged(id: String, info: BandwidthInfo) {
-            // Nama getter-nya tidak dipastikan di versi Nearby ini, jadi dibaca lewat refleksi.
-            val detail = try {
-                info.javaClass.methods
-                    .filter { it.parameterCount == 0 && it.name.startsWith("get") && it.name != "getClass" }
-                    .joinToString { "${it.name.removePrefix("get")}=${it.invoke(info)}" }
-            } catch (e: Exception) {
-                info.toString()
-            }
-            tl("Kualitas jalur berubah: $detail")
+            tl("Jalur data berubah: $info")
         }
 
         override fun onDisconnected(id: String) {
@@ -2623,6 +2616,26 @@ class AirTransferService : Service(), LifecycleOwner {
                 latestImage?.close()
             } catch (e: Exception) {
                 Log.w(TAG, "close image", e)
+            }
+            latestImage = null
+        }
+
+        try {
+            imageReader?.close()
+        } catch (e: Exception) {
+            Log.w(TAG, "close reader", e)
+        }
+        imageReader = null
+
+        try {
+            projection?.stop()
+        } catch (e: Exception) {
+            Log.w(TAG, "stop projection", e)
+        }
+        projection = null
+    }
+}
+mage", e)
             }
             latestImage = null
         }
