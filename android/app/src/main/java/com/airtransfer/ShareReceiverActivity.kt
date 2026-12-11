@@ -109,11 +109,11 @@ class ShareReceiverActivity : Activity() {
         val clip = ClipData.newRawUri("airtransfer", uris[0])
         for (i in 1 until uris.size) clip.addItem(ClipData.Item(uris[i]))
 
-        val forward = Intent(this, AirTransferService::class.java).apply {
-            action = AirTransferService.ACTION_FILES
-            clipData = clip // setClipData() tidak mengembalikan Intent, jadi tidak bisa dirantai
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        startService(forward)
+        startService(
+            Intent(this, AirTransferService::class.java)
+                .setAction(AirTransferService.ACTION_FILES)
+                .setClipData(clip)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        )
     }
 }

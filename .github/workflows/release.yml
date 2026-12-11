@@ -46,11 +46,11 @@ jobs:
             https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
           test "$(stat -c%s android/app/src/main/assets/hand_landmarker.task)" -gt 1000000
 
-      - name: Build release APK (arm64, JS sudah tertanam)
+      - name: Build release APK (armeabi-v7a + arm64, JS sudah tertanam)
         run: |
           chmod +x android/gradlew
           cd android
-          ARGS="-PreactNativeArchitectures=arm64-v8a -PairAbi=arm64-v8a"
+          ARGS="-PreactNativeArchitectures=armeabi-v7a,arm64-v8a -PairAbi=armeabi-v7a,arm64-v8a"
           if [ "${{ inputs.minify }}" = "true" ]; then
             ARGS="$ARGS -PairMinify=true"
           fi
