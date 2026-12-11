@@ -112,7 +112,9 @@ class AirTransferService : Service(), LifecycleOwner {
 
         private const val FILE_CONFIRM_BYTES = 100L * 1024 * 1024  // di atas ini penerima ditanya dulu
         private const val FILE_CONFIRM_TIMEOUT_MS = 90_000L
-        private const val FILE_STALL_TIMEOUT_MS = 30_000L          // tanpa kemajuan selama ini -> gagal
+        // Nearby melaporkan kemajuan jarang-jarang, dan peningkatan ke jalur cepat (Wi-Fi) bisa makan puluhan detik,
+        // terutama saat aplikasi di latar belakang. Batas lama 30 dtk memutus transfer yang sebenarnya masih jalan.
+        private const val FILE_STALL_TIMEOUT_MS = 3 * 60_000L      // tanpa kemajuan selama ini -> gagal
         private const val FILE_SAVE_TIMEOUT_MS = 15 * 60_000L      // menunggu penyimpanan berkas besar
 
         private const val TAG = "AirTransfer"
@@ -259,6 +261,7 @@ class AirTransferService : Service(), LifecycleOwner {
     private val rxFileDoneIds = HashSet<Long>()
     private val rxFileSaved = ArrayList<String>()
     private var progressTouchedAt = 0L
+    private var lastLoggedPct = -1
 
     // --- sesi penerima ---
     private var rxMeta: Transfer.Meta? = null
@@ -275,7 +278,15 @@ class AirTransferService : Service(), LifecycleOwner {
     private var state = AirTransferState.IDLE
     private var armedAt = 0L
     private var cooldownUntil = 0L
-    private val timeoutRunnable = Runnable { endSession("Waktu habis, tidak ada perangkat tujuan") }
+    private val timeoutRunnable = Runnable {
+        val transferring = (outFiles != null && fileAccepted) || (isReceiver && rxAccepted)
+        if (transferring) {
+            tl("Timeout: tidak ada kemajuan data")
+            endSession("Transfer berhenti: tidak ada kemajuan data")
+        } else {
+            endSession("Waktu habis, tidak ada perangkat tujuan")
+        }
+    }
 
     // =====================================================================
     // Service
@@ -986,6 +997,7 @@ class AirTransferService : Service(), LifecycleOwner {
         rxFileDoneIds.clear()
         rxFileSaved.clear()
         progressTouchedAt = 0L
+        lastLoggedPct = -1
         AirTransferState.confirmCallback = null
 
         rxMeta = null
@@ -1551,6 +1563,14 @@ class AirTransferService : Service(), LifecycleOwner {
         }
     }
 
+    /** Catat di log sesi tiap kelipatan 10% supaya terlihat kapan data mulai mengalir. */
+    private fun logFileProgress(fraction: Float) {
+        val pct = (fraction * 100f).toInt() / 10 * 10
+        if (pct == lastLoggedPct) return
+        lastLoggedPct = pct
+        tl(if (pct == 0) "Data mulai mengalir" else "Kemajuan $pct%")
+    }
+
     private fun fileFraction(): Float {
         if (fileTotalBytes <= 0L) return 0f
         return (fileProgress.values.sum().toFloat() / fileTotalBytes).coerceIn(0f, 1f)
@@ -1560,6 +1580,7 @@ class AirTransferService : Service(), LifecycleOwner {
         if (outFiles == null || id != selectedPeer || !filePayloads.containsKey(update.payloadId)) return
         fileProgress[update.payloadId] = update.bytesTransferred
         peers[id]?.let { updateSendProgress(it) }
+        logFileProgress(fileFraction())
         touchProgress()
     }
 
@@ -1809,6 +1830,11 @@ class AirTransferService : Service(), LifecycleOwner {
             }
         }
 
+        // Diagnosis: seberapa cepat jalur yang dipakai Nearby (Bluetooth lambat, Wi-Fi cepat) dan kapan naik.
+        override fun onBandwidthChanged(id: String, info: BandwidthInfo) {
+            tl("Kualitas jalur berubah: ${info.quality} (makin besar makin cepat)")
+        }
+
         override fun onDisconnected(id: String) {
             if (isReceiver) {
                 if (state != AirTransferState.TRANSFERRING) return
@@ -2028,7 +2054,9 @@ class AirTransferService : Service(), LifecycleOwner {
         if (!rxAccepted || !rxFilePayloads.containsKey(update.payloadId)) return
         rxFileProgress[update.payloadId] = update.bytesTransferred
         if (rxOfferTotal > 0L) {
-            showProgress((rxFileProgress.values.sum().toFloat() / rxOfferTotal).coerceIn(0f, 1f))
+            val f = (rxFileProgress.values.sum().toFloat() / rxOfferTotal).coerceIn(0f, 1f)
+            showProgress(f)
+            logFileProgress(f)
         }
         touchProgress()
     }
