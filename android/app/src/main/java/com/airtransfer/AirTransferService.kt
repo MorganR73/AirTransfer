@@ -83,6 +83,7 @@ import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
+import com.google.android.gms.nearby.connection.BandwidthInfo
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -2616,26 +2617,6 @@ class AirTransferService : Service(), LifecycleOwner {
                 latestImage?.close()
             } catch (e: Exception) {
                 Log.w(TAG, "close image", e)
-            }
-            latestImage = null
-        }
-
-        try {
-            imageReader?.close()
-        } catch (e: Exception) {
-            Log.w(TAG, "close reader", e)
-        }
-        imageReader = null
-
-        try {
-            projection?.stop()
-        } catch (e: Exception) {
-            Log.w(TAG, "stop projection", e)
-        }
-        projection = null
-    }
-}
-mage", e)
             }
             latestImage = null
         }
