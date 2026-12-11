@@ -71,7 +71,26 @@
           <category android:name="android.intent.category.DEFAULT" />
           <data android:mimeType="text/plain" />
         </intent-filter>
+        <!-- Berkas dari Manajer File (satu atau beberapa, semua tipe) -->
+        <intent-filter>
+          <action android:name="android.intent.action.SEND" />
+          <category android:name="android.intent.category.DEFAULT" />
+          <data android:mimeType="*/*" />
+        </intent-filter>
+        <intent-filter>
+          <action android:name="android.intent.action.SEND_MULTIPLE" />
+          <category android:name="android.intent.category.DEFAULT" />
+          <data android:mimeType="*/*" />
+        </intent-filter>
       </activity>
+
+      <!-- Dialog "Terima file ini?" untuk berkas besar -->
+      <activity
+        android:name=".ConfirmReceiveActivity"
+        android:exported="false"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar"
+        android:excludeFromRecents="true"
+        android:taskAffinity="" />
 
       <service
         android:name=".AirTransferService"

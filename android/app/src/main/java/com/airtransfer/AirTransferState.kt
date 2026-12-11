@@ -42,6 +42,11 @@ object AirTransferState {
     // Link: pendingLink = siap dikirim (pengirim); receivedLink = diterima (penerima)
     @Volatile var pendingLink: String? = null
     @Volatile var pendingLinkAt = 0L
+
+    // Berkas: pendingFiles = siap dikirim (pengirim). confirmCallback = jawaban dialog "Terima file ini?" (penerima)
+    @Volatile var pendingFiles: List<SharedFile>? = null
+    @Volatile var pendingFilesAt = 0L
+    @Volatile var confirmCallback: ((Boolean) -> Unit)? = null
     @Volatile var receivedLink: String? = null
     @Volatile var receivedLinkTime = 0L
     @Volatile var linkUnseen = false
@@ -99,6 +104,9 @@ object AirTransferState {
         cameraOn = false
         pendingLink = null
         pendingLinkAt = 0L
+        pendingFiles = null
+        pendingFilesAt = 0L
+        confirmCallback = null
     }
 }
 

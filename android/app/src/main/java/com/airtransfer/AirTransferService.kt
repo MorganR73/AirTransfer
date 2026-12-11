@@ -43,6 +43,7 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.MediaStore
+import android.os.StatFs
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.util.Size
@@ -107,6 +108,12 @@ class AirTransferService : Service(), LifecycleOwner {
         const val ACTION_LINK = "com.airtransfer.LINK"
         const val ACTION_CLEAR_LINK = "com.airtransfer.CLEAR_LINK"
         const val EXTRA_LINK = "link"
+        const val ACTION_FILES = "com.airtransfer.FILES"
+
+        private const val FILE_CONFIRM_BYTES = 100L * 1024 * 1024  // di atas ini penerima ditanya dulu
+        private const val FILE_CONFIRM_TIMEOUT_MS = 90_000L
+        private const val FILE_STALL_TIMEOUT_MS = 30_000L          // tanpa kemajuan selama ini -> gagal
+        private const val FILE_SAVE_TIMEOUT_MS = 15 * 60_000L      // menunggu penyimpanan berkas besar
 
         private const val TAG = "AirTransfer"
         private const val CHANNEL_ID = "airtransfer_service"
@@ -236,6 +243,23 @@ class AirTransferService : Service(), LifecycleOwner {
     private var sendDone = false
     private var resuming = false
 
+    // --- mode berkas: pengirim ---
+    private var outFiles: List<SharedFile>? = null
+    private val filePayloads = LinkedHashMap<Long, Payload>()
+    private val fileProgress = HashMap<Long, Long>()
+    private var fileTotalBytes = 0L
+    private var fileAccepted = false
+
+    // --- mode berkas: penerima ---
+    private var rxOffer: List<Transfer.OfferFile>? = null
+    private var rxOfferTotal = 0L
+    private var rxAccepted = false
+    private val rxFilePayloads = HashMap<Long, Payload>()
+    private val rxFileProgress = HashMap<Long, Long>()
+    private val rxFileDoneIds = HashSet<Long>()
+    private val rxFileSaved = ArrayList<String>()
+    private var progressTouchedAt = 0L
+
     // --- sesi penerima ---
     private var rxMeta: Transfer.Meta? = null
     private val rxChunks = HashMap<Int, Transfer.Chunk>()
@@ -292,6 +316,10 @@ class AirTransferService : Service(), LifecycleOwner {
         when (intent?.action) {
             ACTION_LINK -> {
                 if (started) handleSharedLink(intent.getStringExtra(EXTRA_LINK))
+                return START_NOT_STICKY
+            }
+            ACTION_FILES -> {
+                if (started) handleSharedFiles(intent)
                 return START_NOT_STICKY
             }
             ACTION_CLEAR_LINK -> {
@@ -944,6 +972,22 @@ class AirTransferService : Service(), LifecycleOwner {
         decisionPosted = false
         sendDone = false
 
+        closeUnsentFilePayloads()
+        outFiles = null
+        filePayloads.clear()
+        fileProgress.clear()
+        fileTotalBytes = 0L
+        fileAccepted = false
+        rxOffer = null
+        rxOfferTotal = 0L
+        rxAccepted = false
+        rxFilePayloads.clear()
+        rxFileProgress.clear()
+        rxFileDoneIds.clear()
+        rxFileSaved.clear()
+        progressTouchedAt = 0L
+        AirTransferState.confirmCallback = null
+
         rxMeta = null
         rxChunks.clear()
         rxKey = null
@@ -1029,10 +1073,20 @@ class AirTransferService : Service(), LifecycleOwner {
 
     private fun beginGrab() {
         // Link yang baru dibagikan lebih diutamakan daripada screenshot (tidak butuh rekam layar).
+        val nowMs = System.currentTimeMillis()
         val link = AirTransferState.pendingLink
-        if (link != null &&
-            System.currentTimeMillis() - AirTransferState.pendingLinkAt <= LINK_TTL_MS
+        val linkFresh = link != null && nowMs - AirTransferState.pendingLinkAt <= LINK_TTL_MS
+        val files = AirTransferState.pendingFiles
+        val filesFresh = files != null && nowMs - AirTransferState.pendingFilesAt <= LINK_TTL_MS
+
+        // Yang paling baru dibagikan didahulukan (keduanya tidak butuh rekam layar).
+        if (files != null && filesFresh &&
+            (!linkFresh || AirTransferState.pendingFilesAt >= AirTransferState.pendingLinkAt)
         ) {
+            beginGrabFiles(files)
+            return
+        }
+        if (link != null && linkFresh) {
             beginGrabLink(link)
             return
         }
@@ -1100,6 +1154,81 @@ class AirTransferService : Service(), LifecycleOwner {
                 }
                 trySendPrepared()
             }
+        }
+    }
+
+    private fun beginGrabFiles(files: List<SharedFile>) {
+        resetTransferState()
+        sessionT0 = SystemClock.elapsedRealtime()
+
+        outFiles = files
+        prepared = null
+        shotFile = null
+
+        buzz()
+        AirTransferState.log("Grab berkas: ${files.size} berkas")
+
+        if (Settings.canDrawOverlays(this)) {
+            val animator = grabAnimator ?: GrabAnimator(this).also { grabAnimator = it }
+            animator.play(FileCards.make(files), fromFullscreen = false)
+        }
+
+        startAdvertising()
+        if (state == AirTransferState.ARMED) {
+            setMessage("Berkas siap dikirim. Bawa kepalan ke perangkat tujuan, lalu buka tangan")
+        }
+    }
+
+    private val expireFilesRunnable = Runnable {
+        AirTransferState.log("Berkas kedaluwarsa")
+        clearPendingFiles()
+    }
+
+    private fun handleSharedFiles(intent: Intent) {
+        val uris = ArrayList<Uri>()
+        val clip = intent.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i).uri?.let { uris.add(it) }
+            }
+        }
+        if (uris.isEmpty()) {
+            Toast.makeText(applicationContext, "AirTransfer: tidak ada berkas", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val files = SharedFiles.resolve(this, uris)
+        if (files.isEmpty()) {
+            Toast.makeText(applicationContext, "AirTransfer: berkas tidak bisa dibaca", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        AirTransferState.pendingFiles = files
+        AirTransferState.pendingFilesAt = System.currentTimeMillis()
+        bubble?.setLinkPending(true)
+
+        val label = if (files.size == 1) files[0].name else "${files.size} berkas"
+        AirTransferState.log("Berkas dibagikan: $label")
+
+        mainHandler.removeCallbacks(expireFilesRunnable)
+        mainHandler.postDelayed(expireFilesRunnable, LINK_TTL_MS)
+
+        if (state == AirTransferState.IDLE) {
+            setMessage("Berkas siap dikirim ($label). Buka tangan lalu remas untuk mengirim")
+        }
+        Toast.makeText(applicationContext, "Berkas siap dikirim ($label)", Toast.LENGTH_SHORT).show()
+
+        // Gestur butuh kamera: nyalakan otomatis kalau masih mati.
+        if (!cameraWanted) startCamera()
+    }
+
+    private fun clearPendingFiles() {
+        mainHandler.removeCallbacks(expireFilesRunnable)
+        AirTransferState.pendingFiles = null
+        AirTransferState.pendingFilesAt = 0L
+        if (AirTransferState.pendingLink == null) bubble?.setLinkPending(false)
+        if (state == AirTransferState.IDLE) {
+            setMessage("Kamera aktif. Kirim: tangan terbuka lalu remas. Terima: remas lalu buka tangan.")
         }
     }
 
@@ -1309,6 +1438,18 @@ class AirTransferService : Service(), LifecycleOwner {
                 if (id == selectedPeer) resumeAdvertising("penerima membatalkan")
                 else dropPeer(id, "penerima membatalkan")
             }
+
+            Transfer.MSG_ACCEPT -> {
+                if (id == selectedPeer && outFiles != null) sendFilePayloads(peer)
+            }
+
+            Transfer.MSG_DECLINE -> {
+                if (id == selectedPeer && outFiles != null) endSession("Penerima menolak berkas")
+            }
+
+            Transfer.MSG_DONE -> {
+                if (id == selectedPeer && outFiles != null && !sendDone) completeSend()
+            }
         }
     }
 
@@ -1342,6 +1483,11 @@ class AirTransferService : Service(), LifecycleOwner {
         }
         peers.keys.retainAll { it == winner.id }
 
+        if (outFiles != null) {
+            startFileOffer(winner)
+            return
+        }
+
         setMessage("Mengirim…")
         scheduleTimeout(30_000L)
 
@@ -1350,10 +1496,96 @@ class AirTransferService : Service(), LifecycleOwner {
         updateSendProgress(winner)
     }
 
+    // ---------- Pengirim: berkas ----------
+
+    /** Penerima terpilih sudah ada: tawarkan daftar berkas. Data baru dikirim setelah penerima setuju. */
+    private fun startFileOffer(peer: Peer) {
+        val files = outFiles ?: return
+        closeUnsentFilePayloads()
+        filePayloads.clear()
+        fileProgress.clear()
+        fileTotalBytes = 0L
+        fileAccepted = false
+
+        val offer = ArrayList<Transfer.OfferFile>()
+        try {
+            for (f in files) {
+                val pfd = SharedFiles.openPfd(this, f.uri)
+                    ?: throw IllegalStateException("tidak bisa dibuka: ${f.name}")
+                val size = if (pfd.statSize >= 0L) pfd.statSize else f.size
+                val payload = Payload.fromFile(pfd)
+                filePayloads[payload.id] = payload
+                offer.add(Transfer.OfferFile(payload.id, size, f.name, f.mime))
+                fileTotalBytes += size
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "buka berkas gagal", e)
+            endSession("Berkas tidak bisa dibuka: ${e.message}")
+            return
+        }
+
+        sendBytes(peer.id, Transfer.offerMessage(offer))
+        tl("Tawaran ${offer.size} berkas dikirim")
+        setMessage("Menunggu penerima menerima berkas…")
+        scheduleTimeout(FILE_CONFIRM_TIMEOUT_MS + 15_000L)
+    }
+
+    private fun sendFilePayloads(peer: Peer) {
+        if (fileAccepted) return
+        fileAccepted = true
+        tl("Penerima setuju, berkas dikirim")
+        setMessage("Mengirim berkas…")
+        scheduleTimeout(FILE_STALL_TIMEOUT_MS)
+        showProgress(0f)
+
+        for (payload in filePayloads.values) {
+            peer.pending.add(payload.id)
+            client.sendPayload(peer.id, payload).addOnFailureListener { e ->
+                Log.e(TAG, "kirim berkas gagal", e)
+                mainHandler.post {
+                    if (state == AirTransferState.TRANSFERRING && !sendDone) {
+                        endSession("Gagal mengirim berkas: ${e.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun fileFraction(): Float {
+        if (fileTotalBytes <= 0L) return 0f
+        return (fileProgress.values.sum().toFloat() / fileTotalBytes).coerceIn(0f, 1f)
+    }
+
+    private fun onSendFileProgress(id: String, update: PayloadTransferUpdate) {
+        if (outFiles == null || id != selectedPeer || !filePayloads.containsKey(update.payloadId)) return
+        fileProgress[update.payloadId] = update.bytesTransferred
+        peers[id]?.let { updateSendProgress(it) }
+        touchProgress()
+    }
+
+    private fun closeUnsentFilePayloads() {
+        for (payload in filePayloads.values) {
+            try {
+                payload.asFile()?.asParcelFileDescriptor()?.close()
+            } catch (e: Exception) {
+                Log.w(TAG, "tutup berkas", e)
+            }
+        }
+    }
+
+    /** Perpanjang batas waktu selama data masih bergerak (dibatasi 1x per detik). */
+    private fun touchProgress() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - progressTouchedAt < 1_000L) return
+        progressTouchedAt = now
+        scheduleTimeout(FILE_STALL_TIMEOUT_MS)
+    }
+
     private fun completeSend() {
         sendDone = true
         tl("Terkirim")
         if (prepared?.kind == Transfer.KIND_LINK) clearPendingLink()
+        if (outFiles != null) clearPendingFiles()
         setMessage("Terkirim")
         buzz()
         // Beri waktu sebentar agar penerima menyelesaikan penyimpanan.
@@ -1588,7 +1820,14 @@ class AirTransferService : Service(), LifecycleOwner {
             if (sendDone) return
             if (id == selectedPeer) {
                 // Kunci sudah dikirim: penerima selesai dan menutup koneksi lebih dulu.
-                if (peer.keySent && peer.sentMeta) completeSend() else resumeAdvertising("koneksi terputus")
+                if (outFiles != null) {
+                    if (fileAccepted && peer.pending.isEmpty()) completeSend()
+                    else endSession("Koneksi terputus sebelum selesai")
+                } else if (peer.keySent && peer.sentMeta) {
+                    completeSend()
+                } else {
+                    resumeAdvertising("koneksi terputus")
+                }
             } else {
                 dropPeer(id, "koneksi terputus")
             }
@@ -1597,6 +1836,15 @@ class AirTransferService : Service(), LifecycleOwner {
 
     private val payloadCallback = object : PayloadCallback() {
         override fun onPayloadReceived(id: String, payload: Payload) {
+            if (payload.type == Payload.Type.FILE) {
+                // Hanya terima berkas yang ada di tawaran dan sudah disetujui; selain itu dibatalkan.
+                if (isReceiver && rxAccepted && rxOffer?.any { it.payloadId == payload.id } == true) {
+                    rxFilePayloads[payload.id] = payload
+                } else {
+                    client.cancelPayload(payload.id)
+                }
+                return
+            }
             if (payload.type != Payload.Type.BYTES) return
             val data = payload.asBytes() ?: return
             if (data.isEmpty()) return
@@ -1606,10 +1854,29 @@ class AirTransferService : Service(), LifecycleOwner {
 
         override fun onPayloadTransferUpdate(id: String, update: PayloadTransferUpdate) {
             when (update.status) {
+                PayloadTransferUpdate.Status.IN_PROGRESS -> {
+                    if (isReceiver) onReceiveFileProgress(update) else onSendFileProgress(id, update)
+                }
+
                 PayloadTransferUpdate.Status.SUCCESS -> {
-                    if (isReceiver) return
+                    if (isReceiver) {
+                        onReceiveFileDone(update)
+                        return
+                    }
                     val peer = peers[id] ?: return
                     if (!peer.pending.remove(update.payloadId)) return
+
+                    if (outFiles != null) {
+                        fileProgress[update.payloadId] = update.totalBytes
+                        updateSendProgress(peer)
+                        if (id == selectedPeer && fileAccepted && peer.pending.isEmpty() && !sendDone) {
+                            // Semua byte terkirim; selesai setelah penerima menyimpan (pesan DONE).
+                            setMessage("Menunggu penerima menyimpan…")
+                            scheduleTimeout(FILE_SAVE_TIMEOUT_MS)
+                        }
+                        return
+                    }
+
                     peer.done++
                     updateSendProgress(peer)
                     if (id == selectedPeer && peer.keySent && peer.sentMeta &&
@@ -1667,10 +1934,237 @@ class AirTransferService : Service(), LifecycleOwner {
                 tl("Kunci diterima")
             }
 
+            Transfer.MSG_OFFER -> {
+                onFileOffer(data)
+                return
+            }
+
             else -> return
         }
 
         tryFinalize()
+    }
+
+    // ---------- Penerima: berkas ----------
+
+    private fun freeSpaceBytes(): Long = try {
+        StatFs(Environment.getExternalStorageDirectory().path).availableBytes
+    } catch (e: Exception) {
+        Long.MAX_VALUE
+    }
+
+    private fun onFileOffer(data: ByteArray) {
+        if (rxOffer != null) return
+        val offer = Transfer.parseOffer(data)
+        if (offer == null) {
+            AirTransferState.log("Tawaran berkas ditolak (tidak valid)")
+            declineOffer("Tawaran berkas tidak valid")
+            return
+        }
+
+        val total = offer.sumOf { it.size }
+        rxOffer = offer
+        rxOfferTotal = total
+        tl("Tawaran ${offer.size} berkas (${SharedFiles.formatSize(total)})")
+
+        // Android 10+: berkas ditulis Nearby dulu lalu disalin ke Download/AirTransfer, jadi butuh ruang 2x.
+        val needed = total * (if (Build.VERSION.SDK_INT >= 29) 2L else 1L) + 20L * 1024 * 1024
+        if (freeSpaceBytes() < needed) {
+            Toast.makeText(
+                applicationContext,
+                "AirTransfer: ruang penyimpanan tidak cukup (${SharedFiles.formatSize(total)})",
+                Toast.LENGTH_LONG
+            ).show()
+            declineOffer("Ruang penyimpanan tidak cukup")
+            return
+        }
+
+        if (total <= FILE_CONFIRM_BYTES) {
+            acceptOffer()
+            return
+        }
+
+        // Berkas besar: tanya dulu.
+        setMessage("Menunggu konfirmasi…")
+        scheduleTimeout(FILE_CONFIRM_TIMEOUT_MS)
+        AirTransferState.confirmCallback = { ok ->
+            mainHandler.post {
+                if (isReceiver && rxOffer === offer) {
+                    if (ok) acceptOffer() else declineOffer("Penerimaan ditolak")
+                }
+            }
+        }
+        try {
+            startActivity(
+                Intent(this, ConfirmReceiveActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(ConfirmReceiveActivity.EXTRA_COUNT, offer.size)
+                    .putExtra(ConfirmReceiveActivity.EXTRA_TOTAL, total)
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "dialog konfirmasi gagal", e)
+            declineOffer("Tidak bisa menampilkan konfirmasi")
+        }
+    }
+
+    private fun acceptOffer() {
+        if (rxAccepted) return
+        val id = endpointId ?: return
+        rxAccepted = true
+        sendBytes(id, byteArrayOf(Transfer.MSG_ACCEPT))
+        tl("Berkas disetujui")
+        setMessage("Menerima berkas…")
+        scheduleTimeout(FILE_STALL_TIMEOUT_MS)
+        showProgress(0f)
+    }
+
+    private fun declineOffer(reason: String) {
+        endpointId?.let { sendBytes(it, byteArrayOf(Transfer.MSG_DECLINE)) }
+        finalizing = true // abaikan putusnya koneksi selama penutupan
+        mainHandler.postDelayed({ endSession(reason) }, 400L)
+    }
+
+    private fun onReceiveFileProgress(update: PayloadTransferUpdate) {
+        if (!rxAccepted || !rxFilePayloads.containsKey(update.payloadId)) return
+        rxFileProgress[update.payloadId] = update.bytesTransferred
+        if (rxOfferTotal > 0L) {
+            showProgress((rxFileProgress.values.sum().toFloat() / rxOfferTotal).coerceIn(0f, 1f))
+        }
+        touchProgress()
+    }
+
+    private fun onReceiveFileDone(update: PayloadTransferUpdate) {
+        val payload = rxFilePayloads[update.payloadId] ?: return
+        val offer = rxOffer ?: return
+        val info = offer.firstOrNull { it.payloadId == update.payloadId } ?: return
+
+        rxFileProgress[update.payloadId] = update.totalBytes
+        if (rxOfferTotal > 0L) {
+            showProgress((rxFileProgress.values.sum().toFloat() / rxOfferTotal).coerceIn(0f, 1f))
+        }
+
+        rxFileDoneIds.add(update.payloadId)
+        if (rxFileDoneIds.size == offer.size) {
+            // Semua byte sudah masuk; tinggal menyalin ke Download. Jangan batalkan karena koneksi putus / waktu.
+            finalizing = true
+            scheduleTimeout(FILE_SAVE_TIMEOUT_MS)
+            setMessage("Menyimpan berkas…")
+        }
+
+        ioExecutor.execute {
+            val saved = saveReceivedFile(payload, info)
+            mainHandler.post { onReceivedFileSaved(update.payloadId, saved) }
+        }
+    }
+
+    private fun onReceivedFileSaved(payloadId: Long, savedName: String?) {
+        val offer = rxOffer ?: return
+        if (!isReceiver) return
+        if (savedName == null) {
+            endSession("Gagal menyimpan berkas")
+            return
+        }
+        rxFilePayloads.remove(payloadId)
+        rxFileSaved.add(savedName)
+        if (rxFileSaved.size < offer.size) return
+
+        // Semua berkas tersimpan.
+        endpointId?.let { sendBytes(it, byteArrayOf(Transfer.MSG_DONE)) }
+        hideIndicator()
+        buzz()
+
+        val label = if (rxFileSaved.size == 1) rxFileSaved[0] else "${rxFileSaved.size} berkas"
+        AirTransferState.log("Berkas diterima: $label")
+        val reveal: () -> Unit = {
+            Toast.makeText(
+                applicationContext,
+                "AirTransfer: $label tersimpan di Download/AirTransfer",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        if (Settings.canDrawOverlays(this)) {
+            val animator = grabAnimator ?: GrabAnimator(this).also { grabAnimator = it }
+            val cards = offer.map { SharedFile(Uri.EMPTY, it.name, it.size, it.mime) }
+            animator.playReceive(FileCards.make(cards), fullscreen = false, onReveal = reveal)
+        } else {
+            reveal()
+        }
+
+        // Beri waktu sebentar agar pengirim menerima pesan DONE sebelum koneksi ditutup.
+        mainHandler.postDelayed({ endSession("Diterima: $label") }, 800L)
+    }
+
+    /** Menyalin berkas yang diterima Nearby ke Download/AirTransfer, lalu menghapus salinan Nearby. */
+    private fun saveReceivedFile(payload: Payload, info: Transfer.OfferFile): String? {
+        val file = payload.asFile() ?: return null
+        return try {
+            val input = ParcelFileDescriptor.AutoCloseInputStream(file.asParcelFileDescriptor())
+            val savedName: String
+            if (Build.VERSION.SDK_INT >= 29) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, info.name)
+                    put(MediaStore.Downloads.MIME_TYPE, info.mime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, "Download/AirTransfer")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return null
+                input.use { i ->
+                    val out = contentResolver.openOutputStream(uri) ?: return null
+                    out.use { o -> i.copyTo(o, 256 * 1024) }
+                }
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
+                savedName = queryDisplayName(uri) ?: info.name
+            } else {
+                val base = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+                val dir = File(base, "AirTransfer").apply { mkdirs() }
+                val target = uniqueFile(dir, info.name)
+                input.use { i -> FileOutputStream(target).use { o -> i.copyTo(o, 256 * 1024) } }
+                savedName = target.name
+            }
+            deleteNearbyCopy(file)
+            savedName
+        } catch (e: Exception) {
+            Log.e(TAG, "simpan berkas gagal", e)
+            null
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? = try {
+        contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun uniqueFile(dir: File, name: String): File {
+        var target = File(dir, name)
+        if (!target.exists()) return target
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var n = 1
+        while (target.exists()) {
+            target = File(dir, "$base ($n)$ext")
+            n++
+        }
+        return target
+    }
+
+    private fun deleteNearbyCopy(file: Payload.File) {
+        try {
+            val uri = file.asUri()
+            if (uri != null) {
+                contentResolver.delete(uri, null, null)
+            } else {
+                file.asJavaFile()?.delete()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "hapus salinan Nearby", e)
+        }
     }
 
     private fun tryFinalize() {
@@ -1835,6 +2329,10 @@ class AirTransferService : Service(), LifecycleOwner {
     /** Pengirim: progress dihitung dari jumlah payload yang sudah selesai terkirim ke penerima terpilih. */
     private fun updateSendProgress(peer: Peer) {
         if (peer.id != selectedPeer) return
+        if (outFiles != null) {
+            showProgress(fileFraction())
+            return
+        }
         showProgress(if (peer.queued == 0) 0f else peer.done.toFloat() / peer.queued)
     }
 
@@ -1862,7 +2360,9 @@ class AirTransferService : Service(), LifecycleOwner {
 
         val linkReady = AirTransferState.pendingLink != null &&
             System.currentTimeMillis() - AirTransferState.pendingLinkAt <= LINK_TTL_MS
-        if (!linkReady && !AirTransferState.projectionActive) return // perangkat ini hanya bisa menerima
+        val filesReady = AirTransferState.pendingFiles != null &&
+            System.currentTimeMillis() - AirTransferState.pendingFilesAt <= LINK_TTL_MS
+        if (!linkReady && !filesReady && !AirTransferState.projectionActive) return // perangkat ini hanya bisa menerima
 
         palmDots = true
         showDots()

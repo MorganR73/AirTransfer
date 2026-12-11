@@ -32,6 +32,19 @@ object Transfer {
     const val MSG_RELEASE: Byte = 0x52
     const val MSG_CANCEL: Byte = 0x58
 
+    // ---- Mode berkas (payload FILE Nearby; tidak ada prefetch, data baru mengalir setelah penerima terpilih) ----
+    //   OFFER   pengirim -> penerima : count(2) { payloadId(8) size(8) nameLen(2) name mimeLen(2) mime }*
+    //   ACCEPT  penerima -> pengirim : (kosong)  setuju (otomatis bila <= 100 MB, selain itu setelah konfirmasi)
+    //   DECLINE penerima -> pengirim : (kosong)
+    //   DONE    penerima -> pengirim : (kosong)  semua berkas sudah tersimpan
+    const val MSG_OFFER: Byte = 0x4F
+    const val MSG_ACCEPT: Byte = 0x41
+    const val MSG_DECLINE: Byte = 0x44
+    const val MSG_DONE: Byte = 0x45
+
+    private const val MAX_FILES = 64
+    private const val MAX_OFFER_TOTAL = 1L shl 40 // batas kewajaran 1 TB
+
     private const val CHUNK_PLAIN_SIZE = 28 * 1024
     private const val IV_SIZE = 12
     private const val TAG_BITS = 128
@@ -156,6 +169,93 @@ object Transfer {
             }
             val result = out.toByteArray()
             if (result.size != meta.totalBytes) null else result
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Mode berkas
+    // ------------------------------------------------------------------
+
+    class OfferFile(val payloadId: Long, val size: Long, val name: String, val mime: String)
+
+    private fun utf8Clip(s: String, maxBytes: Int): ByteArray {
+        var end = s.length
+        var bytes = s.toByteArray(Charsets.UTF_8)
+        while (bytes.size > maxBytes && end > 0) {
+            end--
+            bytes = s.substring(0, end).toByteArray(Charsets.UTF_8)
+        }
+        return bytes
+    }
+
+    fun offerMessage(files: List<OfferFile>): ByteArray {
+        val names = files.map { utf8Clip(it.name, 200) }
+        val mimes = files.map { utf8Clip(it.mime, 100) }
+        var size = 1 + 2
+        for (i in files.indices) size += 8 + 8 + 2 + names[i].size + 2 + mimes[i].size
+
+        val b = ByteBuffer.allocate(size)
+        b.put(MSG_OFFER)
+        b.putShort(files.size.toShort())
+        for (i in files.indices) {
+            b.putLong(files[i].payloadId)
+            b.putLong(files[i].size)
+            b.putShort(names[i].size.toShort())
+            b.put(names[i])
+            b.putShort(mimes[i].size.toShort())
+            b.put(mimes[i])
+        }
+        return b.array()
+    }
+
+    /** Nama berkas dari jaringan tidak dipercaya: buang pemisah jalur dan karakter kontrol. */
+    fun sanitizeFileName(raw: String): String {
+        var n = raw.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]"), "_").trim().trim('.')
+        if (n.isEmpty()) n = "berkas"
+        if (n.length > 120) {
+            val dot = n.lastIndexOf('.')
+            val ext = if (dot > 0 && n.length - dot <= 12) n.substring(dot) else ""
+            n = n.take(120 - ext.length) + ext
+        }
+        return n
+    }
+
+    fun parseOffer(msg: ByteArray): List<OfferFile>? {
+        return try {
+            if (msg.size < 3 || msg[0] != MSG_OFFER) return null
+            val b = ByteBuffer.wrap(msg)
+            b.get()
+            val count = b.short.toInt() and 0xFFFF
+            if (count < 1 || count > MAX_FILES) return null
+
+            val out = ArrayList<OfferFile>(count)
+            var total = 0L
+            for (i in 0 until count) {
+                if (b.remaining() < 8 + 8 + 2) return null
+                val id = b.long
+                val size = b.long
+                if (size < 0L) return null
+
+                val nl = b.short.toInt() and 0xFFFF
+                if (nl > 255 || nl > b.remaining()) return null
+                val nb = ByteArray(nl)
+                b.get(nb)
+
+                if (b.remaining() < 2) return null
+                val ml = b.short.toInt() and 0xFFFF
+                if (ml > 255 || ml > b.remaining()) return null
+                val mb = ByteArray(ml)
+                b.get(mb)
+
+                total += size
+                if (total < 0L || total > MAX_OFFER_TOTAL) return null
+
+                val mime = String(mb, Charsets.UTF_8).ifBlank { "application/octet-stream" }
+                out.add(OfferFile(id, size, sanitizeFileName(String(nb, Charsets.UTF_8)), mime))
+            }
+            out
         } catch (e: Exception) {
             null
         }
