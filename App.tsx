@@ -114,6 +114,10 @@ async function requestAllPermissions(): Promise<boolean> {
   if (version >= 33) {
     optional.push(P.POST_NOTIFICATIONS);
     required.push(P.NEARBY_WIFI_DEVICES);
+    // Foto galeri: untuk mengirim file asli (bukan tangkapan layar). Di Android 14 pilih "Izinkan semua".
+    optional.push(P.READ_MEDIA_IMAGES);
+  } else {
+    optional.push(P.READ_EXTERNAL_STORAGE);
   }
 
   if (version >= 31) {

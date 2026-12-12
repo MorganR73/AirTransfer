@@ -42,6 +42,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.database.ContentObserver
 import android.provider.MediaStore
 import android.os.StatFs
 import android.provider.Settings
@@ -83,7 +84,6 @@ import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
-import com.google.android.gms.nearby.connection.BandwidthInfo
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -370,6 +370,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
         registry.currentState = Lifecycle.State.STARTED
         registerPowerListeners()
+        startPhotoIndex()
 
         if (hasProjection && data != null) {
             try {
@@ -475,6 +476,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        stopPhotoIndex()
         unregisterPowerListeners()
         try {
             client.stopAdvertising()
@@ -1140,6 +1142,16 @@ class AirTransferService : Service(), LifecycleOwner {
                 }
             }
 
+            // Cari file foto aslinya di galeri. Tidak ada yang cocok / ragu -> tetap kirim tangkapan layar.
+            val photo: PhotoIndex.MatchResult? = animBitmap?.let {
+                try {
+                    PhotoIndex.match(this, it)
+                } catch (e: Exception) {
+                    Log.w(TAG, "pencocokan foto gagal", e)
+                    null
+                }
+            }
+
             mainHandler.post {
                 if (!AirTransferState.running) return@post
                 // Sesi sudah berakhir (dibatalkan / waktu habis) selagi layar diambil.
@@ -1151,7 +1163,21 @@ class AirTransferService : Service(), LifecycleOwner {
                 }
 
                 tl("Screenshot siap (${data.size / 1024} KB, ${ready.chunks.size} potongan)")
-                prepared = ready
+                val matched = photo?.entry
+                val matchedUri = photo?.uri
+                if (photo != null && matched != null && matchedUri != null) {
+                    tl("Foto asli cocok: ${matched.name} (jarak ${photo.best}, kedua ${photo.second}, ${photo.ms} ms)")
+                    prepared = null // file asli dikirim lewat jalur berkas setelah penerima terpilih
+                    outFiles = listOf(SharedFile(matchedUri, matched.name, matched.size, matched.mime))
+                } else {
+                    prepared = ready
+                    if (photo != null) {
+                        tl(
+                            if (photo.indexSize == 0) "Indeks foto belum siap (izin foto?), kirim tangkapan layar"
+                            else "Tidak ada foto yang cocok (terbaik=${photo.best}, kedua=${photo.second}, indeks=${photo.indexSize}, ${photo.ms} ms)"
+                        )
+                    }
+                }
                 shotFile = file
                 AirTransferState.shotPath = file.absolutePath
                 AirTransferState.shotTime = System.currentTimeMillis()
@@ -1168,6 +1194,40 @@ class AirTransferService : Service(), LifecycleOwner {
                 trySendPrepared()
             }
         }
+    }
+
+    // ---------- Indeks foto galeri (untuk mencari file asli dari foto yang tampil di layar) ----------
+
+    private var photoObserver: ContentObserver? = null
+    private val photoRefreshRunnable = Runnable { PhotoIndex.refresh(this) }
+
+    private fun startPhotoIndex() {
+        PhotoIndex.refresh(this)
+        try {
+            val obs = object : ContentObserver(mainHandler) {
+                override fun onChange(selfChange: Boolean) {
+                    // Foto baru / berubah: perbarui indeks setelah galeri tenang (hanya foto baru yang dihitung).
+                    mainHandler.removeCallbacks(photoRefreshRunnable)
+                    mainHandler.postDelayed(photoRefreshRunnable, 3_000L)
+                }
+            }
+            contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, obs)
+            photoObserver = obs
+        } catch (e: Exception) {
+            Log.w(TAG, "observer galeri gagal", e)
+        }
+    }
+
+    private fun stopPhotoIndex() {
+        mainHandler.removeCallbacks(photoRefreshRunnable)
+        photoObserver?.let {
+            try {
+                contentResolver.unregisterContentObserver(it)
+            } catch (e: Exception) {
+                Log.w(TAG, "lepas observer galeri", e)
+            }
+        }
+        photoObserver = null
     }
 
     private fun beginGrabFiles(files: List<SharedFile>) {
@@ -2394,6 +2454,7 @@ class AirTransferService : Service(), LifecycleOwner {
             System.currentTimeMillis() - AirTransferState.pendingFilesAt <= LINK_TTL_MS
         if (!linkReady && !filesReady && !AirTransferState.projectionActive) return // perangkat ini hanya bisa menerima
 
+        if (!PhotoIndex.ready) PhotoIndex.refresh(this) // izin foto mungkin baru diberikan
         palmDots = true
         showDots()
         mainHandler.postDelayed(palmWatcher, 200L)
