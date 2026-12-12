@@ -1891,12 +1891,6 @@ class AirTransferService : Service(), LifecycleOwner {
             }
         }
 
-        // Diagnosis: Nearby memanggil ini saat jalur data berganti (mis. Bluetooth -> Wi-Fi).
-        // Waktu munculnya baris log ini menunjukkan kapan jalur cepat aktif.
-        override fun onBandwidthChanged(id: String, info: BandwidthInfo) {
-            tl("Jalur data berubah: $info")
-        }
-
         override fun onDisconnected(id: String) {
             if (isReceiver) {
                 if (state != AirTransferState.TRANSFERRING) return
