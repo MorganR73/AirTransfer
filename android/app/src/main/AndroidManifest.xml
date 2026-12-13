@@ -87,6 +87,14 @@
         </intent-filter>
       </activity>
 
+      <!-- Dialog izin rekam layar, diminta saat gestur kirim tanpa berkas/link -->
+      <activity
+        android:name=".ProjectionRequestActivity"
+        android:exported="false"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar"
+        android:excludeFromRecents="true"
+        android:taskAffinity="" />
+
       <!-- Dialog "Terima file ini?" untuk berkas besar -->
       <activity
         android:name=".ConfirmReceiveActivity"

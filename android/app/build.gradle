@@ -84,7 +84,7 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
-        versionName "1.0"
+        versionName "1.0.1-beta"
 
         // Workflow release memakai -PairAbi=arm64-v8a agar APK hanya berisi satu arsitektur (jauh lebih kecil).
         if (project.hasProperty('airAbi')) {
