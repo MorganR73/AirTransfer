@@ -43,7 +43,6 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.database.ContentObserver
-import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.os.StatFs
 import android.provider.Settings
@@ -111,8 +110,6 @@ class AirTransferService : Service(), LifecycleOwner {
         const val ACTION_CLEAR_LINK = "com.airtransfer.CLEAR_LINK"
         const val EXTRA_LINK = "link"
         const val ACTION_FILES = "com.airtransfer.FILES"
-        const val ACTION_CLEAR_FILES = "com.airtransfer.CLEAR_FILES"
-        const val ACTION_PROJECTION_RESULT = "com.airtransfer.PROJECTION_RESULT"
 
         private const val FILE_CONFIRM_BYTES = 100L * 1024 * 1024  // di atas ini penerima ditanya dulu
         private const val FILE_CONFIRM_TIMEOUT_MS = 90_000L
@@ -216,7 +213,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
     // ---------------- Nearby ----------------
     private lateinit var client: ConnectionsClient
-    private val localName: String get() = DeviceNames.friendly(this)
+    private val localName: String get() = "AirTransfer-" + Build.MODEL
 
     private var shotFile: File? = null
     private var isReceiver = false
@@ -265,9 +262,6 @@ class AirTransferService : Service(), LifecycleOwner {
     private val rxFileDoneIds = HashSet<Long>()
     private val rxFileSaved = ArrayList<String>()
     private var progressTouchedAt = 0L
-    private var awaitingProjection = false
-    private var lastPeerName = ""
-    private var lastReceivedSize = 0L
     private var lastLoggedPct = -1
 
     // --- sesi penerima ---
@@ -340,14 +334,6 @@ class AirTransferService : Service(), LifecycleOwner {
                 if (started) handleSharedFiles(intent)
                 return START_NOT_STICKY
             }
-            ACTION_CLEAR_FILES -> {
-                if (started) clearPendingFiles()
-                return START_NOT_STICKY
-            }
-            ACTION_PROJECTION_RESULT -> {
-                if (started) onProjectionResult(intent)
-                return START_NOT_STICKY
-            }
             ACTION_CLEAR_LINK -> {
                 if (started) clearPendingLink()
                 return START_NOT_STICKY
@@ -395,7 +381,7 @@ class AirTransferService : Service(), LifecycleOwner {
                 setMessage("Rekam layar gagal: ${e.message}")
             }
         } else {
-            // Izin rekam layar tidak diminta di sini: baru diminta saat gestur kirim (lihat beginGrab).
+            setMessage("Izin rekam layar tidak diberikan: hanya bisa menerima")
         }
 
         if (!setupLandmarker()) {
@@ -1014,7 +1000,6 @@ class AirTransferService : Service(), LifecycleOwner {
         rxFileDoneIds.clear()
         rxFileSaved.clear()
         progressTouchedAt = 0L
-        awaitingProjection = false
         lastLoggedPct = -1
         AirTransferState.confirmCallback = null
 
@@ -1121,6 +1106,12 @@ class AirTransferService : Service(), LifecycleOwner {
             return
         }
 
+        if (!AirTransferState.projectionActive) {
+            cooldownUntil = SystemClock.elapsedRealtime() + COOLDOWN_MS
+            setMessage("Rekam layar tidak aktif: perangkat ini hanya bisa menerima")
+            return
+        }
+
         resetTransferState()
         sessionT0 = SystemClock.elapsedRealtime()
         buzz()
@@ -1129,90 +1120,8 @@ class AirTransferService : Service(), LifecycleOwner {
         // Siaran langsung dimulai, tidak menunggu screenshot selesai.
         startAdvertising()
         if (state != AirTransferState.ARMED) return
-        if (AirTransferState.projectionActive) {
-            setMessage("Mengambil tangkapan layar…")
-            captureAndPrepare()
-        } else {
-            // Tidak ada berkas/link terlampir: izin rekam layar baru diminta sekarang.
-            awaitingProjection = true
-            setMessage("Setujui izin rekam layar untuk mengambil tangkapan layar")
-            requestProjectionPermission()
-        }
-    }
-
-    // ---------- Izin rekam layar saat gestur (bukan saat aplikasi diaktifkan) ----------
-
-    private fun requestProjectionPermission() {
-        try {
-            startActivity(
-                Intent(this, ProjectionRequestActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "dialog rekam layar gagal", e)
-            awaitingProjection = false
-            endSession("Tidak bisa meminta izin rekam layar")
-        }
-    }
-
-    private fun onProjectionResult(intent: Intent) {
-        val waiting = awaitingProjection
-        awaitingProjection = false
-
-        // Sesi sudah berakhir selagi dialog terbuka: abaikan, token izin tidak dipakai sama sekali.
-        if (!waiting || (state != AirTransferState.ARMED && state != AirTransferState.TRANSFERRING)) {
-            AirTransferState.log("Izin rekam layar datang terlambat, diabaikan")
-            return
-        }
-
-        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
-        val data: Intent? = if (Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(EXTRA_DATA)
-        }
-
-        if (resultCode != Activity.RESULT_OK || data == null) {
-            endSession("Izin rekam layar ditolak")
-            return
-        }
-
-        try {
-            startAsForeground(true) // Android 14: tipe mediaProjection harus aktif sebelum proyeksi dibuat
-            setupProjection(resultCode, data, keepAttached = true)
-        } catch (e: Exception) {
-            Log.e(TAG, "Projection gagal", e)
-            releaseProjectionAfterShot()
-            endSession("Rekam layar gagal: ${e.message}")
-            return
-        }
-
         setMessage("Mengambil tangkapan layar…")
-        // Beri waktu dialog izin hilang dari layar sebelum diambil.
-        mainHandler.postDelayed({
-            if (state == AirTransferState.ARMED || state == AirTransferState.TRANSFERRING) {
-                captureAndPrepare()
-            } else {
-                releaseProjectionAfterShot()
-            }
-        }, 450L)
-    }
 
-    /** Proyeksi hanya dipakai sekali: dilepas setelah tangkapan layar jadi, agar tidak merekam terus-menerus. */
-    private fun releaseProjectionAfterShot() {
-        if (projection == null && !AirTransferState.projectionActive) return
-        releaseCapture()
-        AirTransferState.projectionActive = false
-        try {
-            startAsForeground(false)
-        } catch (e: Exception) {
-            Log.w(TAG, "turunkan tipe foreground", e)
-        }
-    }
-
-    /** Mengambil tangkapan layar, mencari foto aslinya, lalu menyiapkan data kirim. Dipanggil saat proyeksi aktif. */
-    private fun captureAndPrepare() {
         ioExecutor.execute {
             val file = captureShot()
             val data = try {
@@ -1244,7 +1153,6 @@ class AirTransferService : Service(), LifecycleOwner {
             }
 
             mainHandler.post {
-                releaseProjectionAfterShot()
                 if (!AirTransferState.running) return@post
                 // Sesi sudah berakhir (dibatalkan / waktu habis) selagi layar diambil.
                 if (state != AirTransferState.ARMED && state != AirTransferState.TRANSFERRING) return@post
@@ -1320,18 +1228,6 @@ class AirTransferService : Service(), LifecycleOwner {
             }
         }
         photoObserver = null
-    }
-
-    private fun recordHistory(kind: String, name: String, uri: String?, mime: String, size: Long, url: String?) {
-        try {
-            val now = System.currentTimeMillis()
-            HistoryStore.add(
-                this,
-                HistoryStore.Item("$now-${(0..9999).random()}", kind, name, lastPeerName, size, now, uri, mime, url)
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "catat riwayat gagal", e)
-        }
     }
 
     private fun beginGrabFiles(files: List<SharedFile>) {
@@ -1956,7 +1852,6 @@ class AirTransferService : Service(), LifecycleOwner {
             }
 
             endpointId = id
-            lastPeerName = info.endpointName.removePrefix("AirTransfer-")
             tl("Koneksi dimulai dengan ${info.endpointName}")
             setState(
                 AirTransferState.TRANSFERRING,
@@ -2246,21 +2141,15 @@ class AirTransferService : Service(), LifecycleOwner {
         }
     }
 
-    private fun onReceivedFileSaved(payloadId: Long, saved: Pair<String, String?>?) {
+    private fun onReceivedFileSaved(payloadId: Long, savedName: String?) {
         val offer = rxOffer ?: return
         if (!isReceiver) return
-        if (saved == null) {
+        if (savedName == null) {
             endSession("Gagal menyimpan berkas")
             return
         }
         rxFilePayloads.remove(payloadId)
-        rxFileSaved.add(saved.first)
-        val offered = offer.firstOrNull { it.payloadId == payloadId }
-        recordHistory(
-            if (offered?.mime?.startsWith("image/") == true) "image" else "file",
-            saved.first, saved.second,
-            offered?.mime ?: "application/octet-stream", offered?.size ?: 0L, null
-        )
+        rxFileSaved.add(savedName)
         if (rxFileSaved.size < offer.size) return
 
         // Semua berkas tersimpan.
@@ -2290,21 +2179,12 @@ class AirTransferService : Service(), LifecycleOwner {
     }
 
     /** Menyalin berkas yang diterima Nearby ke Download/AirTransfer, lalu menghapus salinan Nearby. */
-    private fun saveReceivedFile(payload: Payload, info: Transfer.OfferFile): Pair<String, String?>? {
+    private fun saveReceivedFile(payload: Payload, info: Transfer.OfferFile): String? {
         val file = payload.asFile() ?: return null
         return try {
             val input = ParcelFileDescriptor.AutoCloseInputStream(file.asParcelFileDescriptor())
             val savedName: String
-            var savedUri: String? = null
-            val custom = createInTree(info.name, info.mime)
-            if (custom != null) {
-                input.use { i ->
-                    val out = contentResolver.openOutputStream(custom) ?: return null
-                    out.use { o -> i.copyTo(o, 256 * 1024) }
-                }
-                savedName = queryDisplayName(custom) ?: info.name
-                savedUri = custom.toString()
-            } else if (Build.VERSION.SDK_INT >= 29) {
+            if (Build.VERSION.SDK_INT >= 29) {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, info.name)
                     put(MediaStore.Downloads.MIME_TYPE, info.mime)
@@ -2321,36 +2201,17 @@ class AirTransferService : Service(), LifecycleOwner {
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 contentResolver.update(uri, values, null, null)
                 savedName = queryDisplayName(uri) ?: info.name
-                savedUri = uri.toString()
             } else {
                 val base = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
                 val dir = File(base, "AirTransfer").apply { mkdirs() }
                 val target = uniqueFile(dir, info.name)
                 input.use { i -> FileOutputStream(target).use { o -> i.copyTo(o, 256 * 1024) } }
                 savedName = target.name
-                savedUri = "file://" + target.absolutePath
             }
             deleteNearbyCopy(file)
-            Pair(savedName, savedUri)
+            savedName
         } catch (e: Exception) {
             Log.e(TAG, "simpan berkas gagal", e)
-            null
-        }
-    }
-
-    /** Membuat dokumen baru di folder pilihan pengguna (bila ada dan izinnya masih berlaku); selain itu null. */
-    private fun createInTree(name: String, mime: String): Uri? {
-        val tree = AppPrefs.getTree(this) ?: return null
-        return try {
-            val treeUri = Uri.parse(tree)
-            val granted = contentResolver.persistedUriPermissions.any { it.uri == treeUri && it.isWritePermission }
-            if (!granted) return null
-            val parent = DocumentsContract.buildDocumentUriUsingTree(
-                treeUri, DocumentsContract.getTreeDocumentId(treeUri)
-            )
-            DocumentsContract.createDocument(contentResolver, parent, mime, name)
-        } catch (e: Exception) {
-            Log.w(TAG, "folder pilihan tidak bisa dipakai, pakai folder bawaan", e)
             null
         }
     }
@@ -2423,7 +2284,6 @@ class AirTransferService : Service(), LifecycleOwner {
 
         ioExecutor.execute {
             val saved = saveImageBytes(data)
-            val receivedBytes = data.size.toLong()
             val bitmap = try {
                 BitmapFactory.decodeByteArray(
                     data, 0, data.size,
@@ -2432,10 +2292,7 @@ class AirTransferService : Service(), LifecycleOwner {
             } catch (e: Exception) {
                 null
             }
-            mainHandler.post {
-                lastReceivedSize = receivedBytes
-                finishReceive(saved, bitmap)
-            }
+            mainHandler.post { finishReceive(saved, bitmap) }
         }
     }
 
@@ -2449,7 +2306,6 @@ class AirTransferService : Service(), LifecycleOwner {
 
         hideIndicator()
         val host = LinkPolicy.hostOf(url) ?: "link"
-        recordHistory("link", host, null, "text/uri-list", 0L, url)
         val now = SystemClock.elapsedRealtime()
         val autoOpen = verdict == LinkPolicy.Verdict.TRUSTED &&
             now - lastAutoOpenAt > AUTO_OPEN_COOLDOWN_MS
@@ -2488,7 +2344,6 @@ class AirTransferService : Service(), LifecycleOwner {
             return
         }
 
-        recordHistory("image", saved.first, saved.second, "image/jpeg", lastReceivedSize, null)
         AirTransferState.receivedName = saved.first
         AirTransferState.receivedUri = saved.second
         AirTransferState.receivedTime = System.currentTimeMillis()
@@ -2499,9 +2354,7 @@ class AirTransferService : Service(), LifecycleOwner {
         if (bitmap != null && Settings.canDrawOverlays(this)) {
             // Foto "terserap" masuk dari bawah kamera, lalu aplikasi terbuka menampilkannya.
             val animator = grabAnimator ?: GrabAnimator(this).also { grabAnimator = it }
-            animator.playReceive(bitmap) {
-                Toast.makeText(applicationContext, "AirTransfer: diterima ${saved.first}", Toast.LENGTH_SHORT).show()
-            }
+            animator.playReceive(bitmap) { openApp() }
         } else {
             Toast.makeText(applicationContext, "AirTransfer: diterima ${saved.first}", Toast.LENGTH_LONG).show()
         }
@@ -2593,7 +2446,7 @@ class AirTransferService : Service(), LifecycleOwner {
             System.currentTimeMillis() - AirTransferState.pendingLinkAt <= LINK_TTL_MS
         val filesReady = AirTransferState.pendingFiles != null &&
             System.currentTimeMillis() - AirTransferState.pendingFilesAt <= LINK_TTL_MS
-        // Rekam layar kini diminta saat gestur, jadi perangkat selalu bisa mengirim.
+        if (!linkReady && !filesReady && !AirTransferState.projectionActive) return // perangkat ini hanya bisa menerima
 
         if (!PhotoIndex.ready) PhotoIndex.refresh(this) // izin foto mungkin baru diberikan
         palmDots = true
@@ -2605,11 +2458,6 @@ class AirTransferService : Service(), LifecycleOwner {
     private fun saveImageBytes(data: ByteArray): Pair<String, String?>? {
         val name = "AirTransfer_${System.currentTimeMillis()}.jpg"
         return try {
-            val custom = createInTree(name, "image/jpeg")
-            if (custom != null) {
-                contentResolver.openOutputStream(custom)?.use { it.write(data) } ?: return null
-                return Pair(queryDisplayName(custom) ?: name, custom.toString())
-            }
             if (Build.VERSION.SDK_INT >= 29) {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, name)
@@ -2656,7 +2504,7 @@ class AirTransferService : Service(), LifecycleOwner {
         }
     }
 
-    private fun setupProjection(resultCode: Int, data: Intent, keepAttached: Boolean = false) {
+    private fun setupProjection(resultCode: Int, data: Intent) {
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val p = manager.getMediaProjection(resultCode, data)
             ?: throw IllegalStateException("MediaProjection null")
@@ -2668,6 +2516,9 @@ class AirTransferService : Service(), LifecycleOwner {
                 mainHandler.post {
                     AirTransferState.projectionActive = false
                     releaseCapture()
+                    if (AirTransferState.running) {
+                        setMessage("Rekam layar dihentikan sistem: hanya bisa menerima")
+                    }
                 }
             }
         }, captureHandler)
@@ -2704,7 +2555,7 @@ class AirTransferService : Service(), LifecycleOwner {
         AirTransferState.projectionActive = true
 
         // Layar baru direkam saat ada tangan di depan kamera (lihat updateCaptureState).
-        if (pauseCaptureWhenIdle && !keepAttached) {
+        if (pauseCaptureWhenIdle) {
             captureHandler.post { detachCapture() }
         }
     }
@@ -2764,7 +2615,7 @@ class AirTransferService : Service(), LifecycleOwner {
             captureAttached = true
             captureHandler.post { attachCapture() }
         }
-        if (!awaitFrame(1500L)) {
+        if (!awaitFrame(700L)) {
             if (pauseCaptureWhenIdle) {
                 // Perangkat ini tidak mengirim frame setelah disambung ulang: matikan mode hemat capture.
                 pauseCaptureWhenIdle = false

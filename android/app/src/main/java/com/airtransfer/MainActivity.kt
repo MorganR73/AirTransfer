@@ -26,6 +26,5 @@ class MainActivity : ReactActivity() {
   override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
     super.onActivityResult(requestCode, resultCode, data)
     ProjectionBridge.onActivityResult(requestCode, resultCode, data)
-    FolderBridge.onActivityResult(requestCode, resultCode, data)
   }
 }

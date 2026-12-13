@@ -1,11 +1,14 @@
 package com.airtransfer
 
-import android.content.ActivityNotFoundException
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.media.projection.MediaProjectionManager
 import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -15,8 +18,8 @@ import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.WritableMap
 
 /**
- * JS: NativeModules.AirTransfer
- * Status mesin diambil lewat polling (tanpa event emitter) supaya sederhana dan stabil.
+ * JS: NativeModules.AirTransfer.start() / stop() / getStatus()
+ * Status diambil lewat polling (tanpa event emitter) supaya sederhana dan stabil.
  */
 class AirTransferModule(
     private val reactContext: ReactApplicationContext
@@ -29,23 +32,26 @@ class AirTransferModule(
         map.putBoolean("running", AirTransferState.running)
         map.putString("state", AirTransferState.state)
         map.putString("message", AirTransferState.message)
+        map.putString("log", AirTransferState.logText())
         map.putString("gesture", AirTransferState.gesture)
+        map.putDouble("openness", AirTransferState.openness.toDouble())
+        map.putInt("fps", AirTransferState.fps)
+        map.putInt("inferMs", AirTransferState.inferMs)
+        map.putString("frameSize", AirTransferState.frameSize)
+        map.putString("powerMode", AirTransferState.powerMode)
+        map.putBoolean("projection", AirTransferState.projectionActive)
         map.putBoolean("cameraOn", AirTransferState.cameraOn)
+        map.putString("shotPath", AirTransferState.shotPath)
+        map.putDouble("shotTime", AirTransferState.shotTime.toDouble())
+        map.putString("receivedName", AirTransferState.receivedName)
+        map.putString("receivedUri", AirTransferState.receivedUri)
         map.putString("pendingLink", AirTransferState.pendingLink)
         map.putString("receivedLink", AirTransferState.receivedLink)
         map.putBoolean("linkUnseen", AirTransferState.linkUnseen)
-        map.putInt("historyRev", HistoryStore.rev)
-
-        val files = AirTransferState.pendingFiles
-        map.putInt("pendingFileCount", files?.size ?: 0)
-        map.putString("pendingFileName", files?.firstOrNull()?.name)
-        map.putDouble("pendingFileSize", (files?.sumOf { it.size } ?: 0L).toDouble())
+        map.putDouble("receivedTime", AirTransferState.receivedTime.toDouble())
+        map.putBoolean("receivedUnseen", AirTransferState.receivedUnseen)
         return map
     }
-
-    // ------------------------------------------------------------------
-    // Izin & pengaturan sistem
-    // ------------------------------------------------------------------
 
     @ReactMethod
     fun canDrawOverlays(promise: Promise) {
@@ -64,6 +70,30 @@ class AirTransferModule(
         } catch (e: Exception) {
             promise.reject("OVERLAY_SETTINGS", e.message, e)
         }
+    }
+
+    @ReactMethod
+    fun markLinkSeen(promise: Promise) {
+        AirTransferState.linkUnseen = false
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun clearPendingLink(promise: Promise) {
+        AirTransferState.pendingLink = null
+        if (AirTransferState.running) {
+            reactContext.startService(
+                Intent(reactContext, AirTransferService::class.java)
+                    .setAction(AirTransferService.ACTION_CLEAR_LINK)
+            )
+        }
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun markReceivedSeen(promise: Promise) {
+        AirTransferState.receivedUnseen = false
+        promise.resolve(true)
     }
 
     @ReactMethod
@@ -86,33 +116,62 @@ class AirTransferModule(
         }
     }
 
-    // ------------------------------------------------------------------
-    // Status & kendali service
-    // ------------------------------------------------------------------
-
     @ReactMethod
     fun getStatus(promise: Promise) {
         promise.resolve(statusMap())
     }
 
-    /**
-     * Mengaktifkan AirTransfer. Izin rekam layar TIDAK diminta di sini: baru diminta saat gestur remas
-     * tanpa berkas/link terlampir, supaya tidak ada rekaman yang berjalan terus di latar belakang.
-     */
     @ReactMethod
     fun start(promise: Promise) {
         if (AirTransferState.running) {
             promise.resolve(statusMap())
             return
         }
-        try {
-            val intent = Intent(reactContext, AirTransferService::class.java)
-                .setAction(AirTransferService.ACTION_START)
-            ContextCompat.startForegroundService(reactContext, intent)
-            promise.resolve(statusMap())
-        } catch (e: Exception) {
-            promise.reject("START_ERROR", e.message, e)
+
+        val activity = reactContext.currentActivity
+        if (activity == null) {
+            promise.reject("NO_ACTIVITY", "Activity tidak tersedia")
+            return
         }
+
+        try {
+            val manager = reactContext
+                .getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+
+            ProjectionBridge.callback = { resultCode, data ->
+                launchService(resultCode, data)
+                promise.resolve(statusMap())
+
+                // Beri waktu service naik ke foreground (saat app masih terlihat),
+                // lalu sembunyikan app supaya hanya bubble yang tampak.
+                if (Settings.canDrawOverlays(reactContext)) {
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        reactContext.currentActivity?.moveTaskToBack(true)
+                    }, 1_500L)
+                }
+            }
+
+            @Suppress("DEPRECATION")
+            activity.startActivityForResult(
+                manager.createScreenCaptureIntent(),
+                ProjectionBridge.REQUEST_CODE
+            )
+        } catch (e: Exception) {
+            ProjectionBridge.callback = null
+            promise.reject("PROJECTION_ERROR", e.message, e)
+        }
+    }
+
+    private fun launchService(resultCode: Int, data: Intent?) {
+        val intent = Intent(reactContext, AirTransferService::class.java).apply {
+            action = AirTransferService.ACTION_START
+            // Kalau pengguna menolak rekam layar, service tetap jalan sebagai penerima saja.
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                putExtra(AirTransferService.EXTRA_RESULT_CODE, resultCode)
+                putExtra(AirTransferService.EXTRA_DATA, data)
+            }
+        }
+        ContextCompat.startForegroundService(reactContext, intent)
     }
 
     @ReactMethod
@@ -120,173 +179,5 @@ class AirTransferModule(
         reactContext.stopService(Intent(reactContext, AirTransferService::class.java))
         AirTransferState.reset()
         promise.resolve(statusMap())
-    }
-
-    @ReactMethod
-    fun markLinkSeen(promise: Promise) {
-        AirTransferState.linkUnseen = false
-        promise.resolve(true)
-    }
-
-    @ReactMethod
-    fun clearPendingLink(promise: Promise) {
-        AirTransferState.pendingLink = null
-        if (AirTransferState.running) {
-            reactContext.startService(
-                Intent(reactContext, AirTransferService::class.java)
-                    .setAction(AirTransferService.ACTION_CLEAR_LINK)
-            )
-        }
-        promise.resolve(true)
-    }
-
-    @ReactMethod
-    fun clearPendingFiles(promise: Promise) {
-        AirTransferState.pendingFiles = null
-        if (AirTransferState.running) {
-            reactContext.startService(
-                Intent(reactContext, AirTransferService::class.java)
-                    .setAction(AirTransferService.ACTION_CLEAR_FILES)
-            )
-        }
-        promise.resolve(true)
-    }
-
-    // ------------------------------------------------------------------
-    // Pengaturan aplikasi
-    // ------------------------------------------------------------------
-
-    @ReactMethod
-    fun getSettings(promise: Promise) {
-        val map = Arguments.createMap()
-        map.putString("language", AppPrefs.get(reactContext, AppPrefs.KEY_LANGUAGE, "id"))
-        map.putString("theme", AppPrefs.get(reactContext, AppPrefs.KEY_THEME, "system"))
-        map.putString("folderLabel", AppPrefs.folderLabel(reactContext))
-        map.putBoolean("customFolder", AppPrefs.getTree(reactContext) != null)
-        promise.resolve(map)
-    }
-
-    @ReactMethod
-    fun setSetting(key: String, value: String, promise: Promise) {
-        if (key != AppPrefs.KEY_LANGUAGE && key != AppPrefs.KEY_THEME) {
-            promise.reject("BAD_KEY", "Pengaturan tidak dikenal: $key")
-            return
-        }
-        AppPrefs.set(reactContext, key, value)
-        promise.resolve(true)
-    }
-
-    /** Membuka pemilih folder Android. Mengembalikan label folder baru, atau null bila dibatalkan. */
-    @ReactMethod
-    fun pickStorageFolder(promise: Promise) {
-        val activity = reactContext.currentActivity
-        if (activity == null) {
-            promise.reject("NO_ACTIVITY", "Activity tidak tersedia")
-            return
-        }
-        try {
-            FolderBridge.callback = { uri ->
-                if (uri == null) {
-                    promise.resolve(null)
-                } else {
-                    try {
-                        // Lepas izin folder lama, simpan izin permanen untuk folder baru.
-                        AppPrefs.getTree(reactContext)?.let { old ->
-                            try {
-                                reactContext.contentResolver.releasePersistableUriPermission(
-                                    Uri.parse(old),
-                                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                                )
-                            } catch (e: Exception) {
-                                // abaikan
-                            }
-                        }
-                        reactContext.contentResolver.takePersistableUriPermission(
-                            uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                        )
-                        AppPrefs.setTree(reactContext, uri.toString())
-                        promise.resolve(AppPrefs.folderLabel(reactContext))
-                    } catch (e: Exception) {
-                        promise.reject("FOLDER_ERROR", e.message, e)
-                    }
-                }
-            }
-
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-            )
-            @Suppress("DEPRECATION")
-            activity.startActivityForResult(intent, FolderBridge.REQUEST_CODE)
-        } catch (e: Exception) {
-            FolderBridge.callback = null
-            promise.reject("FOLDER_ERROR", e.message, e)
-        }
-    }
-
-    @ReactMethod
-    fun resetStorageFolder(promise: Promise) {
-        AppPrefs.getTree(reactContext)?.let { old ->
-            try {
-                reactContext.contentResolver.releasePersistableUriPermission(
-                    Uri.parse(old),
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                )
-            } catch (e: Exception) {
-                // abaikan
-            }
-        }
-        AppPrefs.setTree(reactContext, null)
-        promise.resolve(AppPrefs.folderLabel(reactContext))
-    }
-
-    // ------------------------------------------------------------------
-    // Riwayat
-    // ------------------------------------------------------------------
-
-    @ReactMethod
-    fun getHistory(promise: Promise) {
-        promise.resolve(HistoryStore.json(reactContext))
-    }
-
-    @ReactMethod
-    fun removeHistoryItem(id: String, promise: Promise) {
-        HistoryStore.remove(reactContext, id)
-        promise.resolve(true)
-    }
-
-    @ReactMethod
-    fun clearHistory(promise: Promise) {
-        HistoryStore.clear(reactContext)
-        promise.resolve(true)
-    }
-
-    @ReactMethod
-    fun openHistoryItem(id: String, promise: Promise) {
-        val item = HistoryStore.find(reactContext, id)
-        if (item == null) {
-            promise.reject("NOT_FOUND", "Item tidak ditemukan")
-            return
-        }
-
-        try {
-            val intent = if (item.kind == "link" && item.url != null) {
-                Intent(Intent.ACTION_VIEW, Uri.parse(item.url))
-            } else {
-                Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(Uri.parse(item.uri), item.mime)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            reactContext.startActivity(intent)
-            promise.resolve(true)
-        } catch (e: ActivityNotFoundException) {
-            promise.reject("NO_APP", "Tidak ada aplikasi untuk membuka item ini", e)
-        } catch (e: Exception) {
-            promise.reject("OPEN_ERROR", e.message, e)
-        }
     }
 }
