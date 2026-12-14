@@ -107,5 +107,17 @@
         android:name=".AirTransferService"
         android:exported="false"
         android:foregroundServiceType="camera|mediaProjection|connectedDevice|location" />
+
+      <!-- Ubin Pengaturan Cepat: aktifkan/nonaktifkan AirTransfer tanpa membuka aplikasi -->
+      <service
+        android:name=".AirTransferTileService"
+        android:label="AirTransfer"
+        android:icon="@drawable/ic_qs_airtransfer"
+        android:exported="true"
+        android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+        <intent-filter>
+          <action android:name="android.service.quicksettings.action.QS_TILE" />
+        </intent-filter>
+      </service>
     </application>
 </manifest>
