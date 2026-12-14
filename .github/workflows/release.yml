@@ -56,6 +56,39 @@ jobs:
           fi
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
 
+      # ===== LANGKAH DEBUG SEMENTARA (hapus setelah masalah selesai) =====
+      - name: Debug keystore (sementara, hapus setelah selesai)
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set +e
+          KS="$RUNNER_TEMP/release.jks"
+          echo "Ukuran keystore: $(stat -c%s "$KS") byte"
+          echo "Panjang KEY_ALIAS: ${#KEY_ALIAS}"
+          echo "Panjang KEYSTORE_PASSWORD: ${#KEYSTORE_PASSWORD}"
+          echo "Panjang KEY_PASSWORD: ${#KEY_PASSWORD}"
+          if [ "$KEY_PASSWORD" = "$KEYSTORE_PASSWORD" ]; then
+            echo "KEY_PASSWORD SAMA dengan KEYSTORE_PASSWORD"
+          else
+            echo "KEY_PASSWORD BEDA dari KEYSTORE_PASSWORD"
+          fi
+          case "$KEY_ALIAS$KEYSTORE_PASSWORD$KEY_PASSWORD" in
+            *[[:space:]]*) echo "ADA spasi atau baris baru di salah satu secret" ;;
+            *) echo "Tidak ada spasi atau baris baru di secret" ;;
+          esac
+          echo "--- Isi keystore (huruf diberi spasi supaya tidak disamarkan) ---"
+          keytool -list -keystore "$KS" -storepass "$KEYSTORE_PASSWORD" 2>&1 \
+            | grep -E "Keystore type|PrivateKeyEntry|rror|tampered" | sed 's/./& /g'
+          echo "--- Uji alias ---"
+          if keytool -list -keystore "$KS" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "Alias COCOK dengan keystore"
+          else
+            echo "Alias TIDAK ditemukan di keystore (atau password keystore salah)"
+          fi
+      # ===== AKHIR LANGKAH DEBUG =====
+
       - name: Build release APK (armeabi-v7a + arm64, JS sudah tertanam)
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/release.jks
@@ -69,7 +102,7 @@ jobs:
           if [ "${{ inputs.minify }}" = "true" ]; then
             ARGS="$ARGS -PairMinify=true"
           fi
-          ./gradlew assembleRelease $ARGS
+          ./gradlew assembleRelease $ARGS --stacktrace
 
       - name: Rename APK and show size
         run: |
