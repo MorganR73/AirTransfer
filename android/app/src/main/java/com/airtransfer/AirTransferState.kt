@@ -32,6 +32,28 @@ object AirTransferState {
     @Volatile var projectionActive = false
     @Volatile var cameraOn = false
 
+    // Transfer berkas yang sedang berjalan (untuk kartu Sedang Berlangsung di aplikasi)
+    @Volatile var xferActive = false
+    @Volatile var xferOut = false
+    @Volatile var xferName = ""
+    @Volatile var xferPeer = ""
+    @Volatile var xferDone = 0L
+    @Volatile var xferTotal = 0L
+    @Volatile var xferSpeed = 0L   // byte/detik
+
+    // Nama perangkat yang sedang tersambung di sesi ini
+    @Volatile var peerNames: List<String> = emptyList()
+
+    fun clearTransfer() {
+        xferActive = false
+        xferOut = false
+        xferName = ""
+        xferPeer = ""
+        xferDone = 0L
+        xferTotal = 0L
+        xferSpeed = 0L
+    }
+
     @Volatile var shotPath: String? = null
     @Volatile var shotTime = 0L
     @Volatile var receivedName: String? = null
@@ -102,6 +124,8 @@ object AirTransferState {
         powerMode = "OFF"
         projectionActive = false
         cameraOn = false
+        clearTransfer()
+        peerNames = emptyList()
         pendingLink = null
         pendingLinkAt = 0L
         pendingFiles = null

@@ -1,187 +1,120 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useState } from 'react';
+import { Image, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import type { Lang } from '../i18n';
-import type { Mode } from '../theme';
-import { AppText, Card, Divider, Icon, IconName, useApp } from '../ui/kit';
+import type { NativeSettings } from '../native';
+import {
+  AppText,
+  Card,
+  Divider,
+  Icon,
+  IconName,
+  IconTile,
+  OptionSheet,
+  ScreenTitle,
+  glassShadow,
+  useApp,
+} from '../ui/kit';
 
-const APP_VERSION = '1.0.0';
-const SEG_W = 64;
+const REPO_URL = 'https://github.com/MorganR73/AirTransfer';
+
+type Theme = NativeSettings['theme'];
 
 function Row({
   icon,
   title,
   sub,
-  right,
   onPress,
-  chevron,
 }: {
   icon: IconName;
   title: string;
   sub?: string;
-  right?: React.ReactNode;
   onPress?: () => void;
-  chevron?: boolean;
 }) {
   const { p } = useApp();
   const body = (
     <View style={styles.row}>
-      <Icon name={icon} size={26} color={p.accent} />
+      <IconTile icon={icon} color={p.accent} size={50} />
       <View style={styles.flex}>
-        <AppText weight="medium" style={{ color: p.text, fontSize: 17 }}>
+        <AppText weight="medium" style={{ color: p.text, fontSize: 18 }}>
           {title}
         </AppText>
         {sub ? (
-          <AppText style={{ color: p.muted, fontSize: 14, marginTop: 3, lineHeight: 20 }}>{sub}</AppText>
+          <AppText numberOfLines={2} style={{ color: p.muted, fontSize: 14.5, marginTop: 3 }}>
+            {sub}
+          </AppText>
         ) : null}
       </View>
-      {right}
-      {chevron ? <Icon name="chevron_right" size={22} color={p.muted} /> : null}
+      {onPress ? <Icon name="chevron_right" size={24} color={p.muted} /> : null}
     </View>
   );
   if (!onPress) {
     return body;
   }
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={title}
-      android_ripple={{ color: p.accentSoft }}
-    >
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={title} android_ripple={{ color: p.accentSoft }}>
       {body}
     </Pressable>
   );
 }
 
-function Segmented({
-  value,
-  onChange,
-}: {
-  value: Mode;
-  onChange: (m: Mode) => void;
-}) {
-  const { p, t } = useApp();
-  const x = useRef(new Animated.Value(value === 'light' ? 0 : 1)).current;
-
-  useEffect(() => {
-    Animated.timing(x, {
-      toValue: value === 'light' ? 0 : 1,
-      duration: 220,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [value, x]);
-
-  const seg = (m: Mode, label: string) => (
-    <Pressable
-      key={m}
-      onPress={() => onChange(m)}
-      accessibilityRole="radio"
-      accessibilityState={{ selected: value === m }}
-      style={styles.seg}
-    >
-      <AppText weight={value === m ? 'medium' : 'regular'} style={{ color: value === m ? p.text : p.muted, fontSize: 15 }}>
-        {label}
-      </AppText>
-    </Pressable>
-  );
-
+function Label({ text }: { text: string }) {
+  const { p } = useApp();
   return (
-    <View style={[styles.segWrap, { backgroundColor: p.segBg }]}>
-      <Animated.View
-        style={[
-          styles.segPill,
-          {
-            backgroundColor: p.segActive,
-            borderColor: p.segActiveBorder,
-            transform: [{ translateX: x.interpolate({ inputRange: [0, 1], outputRange: [0, SEG_W] }) }],
-          },
-        ]}
-      />
-      {seg('light', t('settings.light'))}
-      {seg('dark', t('settings.dark'))}
-    </View>
+    <AppText weight="medium" style={[styles.label, { color: p.accent }]}>
+      {text.toUpperCase()}
+    </AppText>
   );
 }
 
 export function SettingsScreen({
-  mode,
+  theme,
   lang,
   folderLabel,
   customFolder,
-  onBack,
+  appVersion,
   onLanguage,
   onTheme,
   onPickFolder,
   onResetFolder,
   onFeedback,
 }: {
-  mode: Mode;
+  theme: Theme;
   lang: Lang;
   folderLabel: string;
   customFolder: boolean;
-  onBack: () => void;
+  appVersion: string;
   onLanguage: (l: Lang) => void;
-  onTheme: (m: Mode) => void;
+  onTheme: (m: Theme) => void;
   onPickFolder: () => void;
   onResetFolder: () => void;
   onFeedback: () => void;
 }) {
   const { p, t } = useApp();
   const [langOpen, setLangOpen] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+
+  const themeLabel =
+    theme === 'system' ? t('settings.system') : theme === 'dark' ? t('settings.dark') : t('settings.light');
 
   return (
     <View style={styles.flex}>
-      <View style={styles.topBar}>
-        <Pressable
-          onPress={onBack}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel={t('settings.back')}
-          style={styles.back}
-        >
-          <Icon name="chevron_left" size={26} color={p.accent} />
-          <AppText weight="medium" style={{ color: p.accent, fontSize: 17 }}>
-            {t('settings.back')}
-          </AppText>
-        </Pressable>
-        <AppText weight="medium" style={[styles.topTitle, { color: p.text }]}>
-          {t('settings.title')}
-        </AppText>
-        <View style={styles.back} />
-      </View>
-
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <AppText weight="bold" accessibilityRole="header" style={{ color: p.text, fontSize: 36 }}>
-          {t('settings.title')}
-        </AppText>
-        <AppText style={{ color: p.muted, fontSize: 16, marginTop: 8 }}>{t('settings.sub')}</AppText>
+        <ScreenTitle title={t('settings.screenTitle')} sub={t('settings.screenSub')} />
 
-        <AppText weight="medium" style={[styles.section, { color: p.text }]}>
-          {t('settings.prefs')}
-        </AppText>
+        <Label text={t('settings.prefs')} />
         <Card>
           <Row
             icon="globe"
-            title={t('settings.language')}
-            sub={t('settings.languageSub')}
-            right={
-              <Pressable
-                onPress={() => setLangOpen(true)}
-                accessibilityRole="button"
-                accessibilityLabel={t('settings.language')}
-                style={[styles.dropdown, { borderColor: p.btnBorder, backgroundColor: p.btnFill }]}
-              >
-                <AppText style={{ color: p.text, fontSize: 16 }}>{t(lang === 'id' ? 'lang.id' : 'lang.en')}</AppText>
-                <Icon name="chevron_down" size={20} color={p.text} />
-              </Pressable>
-            }
+            title={t('settings.changeLang')}
+            sub={t(lang === 'id' ? 'lang.idFull' : 'lang.enFull')}
+            onPress={() => setLangOpen(true)}
           />
-          <Divider inset={16} />
-          <Row icon="folder" title={t('settings.folder')} sub={folderLabel} chevron onPress={onPickFolder} />
+          <Divider inset={18} />
+          <Row icon="folder_down" title={t('settings.changeFolder')} sub={folderLabel} onPress={onPickFolder} />
           {customFolder ? (
             <>
-              <Divider inset={16} />
+              <Divider inset={18} />
               <Pressable
                 onPress={onResetFolder}
                 accessibilityRole="button"
@@ -194,69 +127,100 @@ export function SettingsScreen({
               </Pressable>
             </>
           ) : null}
+          <Divider inset={18} />
+          <Row icon="theme" title={t('settings.changeTheme')} sub={themeLabel} onPress={() => setThemeOpen(true)} />
         </Card>
 
-        <Card style={{ marginTop: 18 }}>
-          <Row
-            icon="theme"
-            title={t('settings.theme')}
-            sub={t('settings.themeSub')}
-            right={<Segmented value={mode} onChange={onTheme} />}
-          />
-        </Card>
-
-        <AppText weight="medium" style={[styles.section, { color: p.text }]}>
-          {t('settings.support')}
-        </AppText>
+        <Label text={t('settings.support')} />
         <Card>
-          <Row icon="message" title={t('settings.feedback')} sub={t('settings.feedbackSub')} chevron onPress={onFeedback} />
+          <Row icon="message" title={t('settings.feedbackTitle')} sub={t('settings.feedbackSub2')} onPress={onFeedback} />
         </Card>
 
-        <AppText weight="medium" style={[styles.section, { color: p.text }]}>
-          {t('settings.about')}
-        </AppText>
+        <Label text={t('settings.about')} />
         <Card>
-          <View style={[styles.row, { alignItems: 'flex-start' }]}>
-            <Icon name="info" size={26} color={p.accent} />
-            <View style={styles.flex}>
-              <AppText weight="medium" style={{ color: p.text, fontSize: 17 }}>
-                {t('settings.aboutTitle')}
-              </AppText>
-              <AppText style={{ color: p.muted, fontSize: 15, lineHeight: 24, marginTop: 8 }}>
-                {t('settings.aboutText')}
-              </AppText>
-              <AppText style={{ color: p.muted, fontSize: 13, marginTop: 14 }}>
-                {t('settings.version', { v: APP_VERSION })}
-              </AppText>
-            </View>
-          </View>
+          <Row icon="info" title={t('settings.aboutTitle')} sub={t('settings.aboutSub')} onPress={() => setAboutOpen(true)} />
         </Card>
+
+        <View style={styles.brand}>
+          <Image source={require('../assets/logo.png')} style={styles.brandLogo} />
+          <AppText weight="medium" style={{ color: p.text, fontSize: 21, marginTop: 12 }}>
+            AirTransfer
+          </AppText>
+          <AppText style={{ color: p.muted, fontSize: 14, marginTop: 2 }}>{t('settings.version', { v: appVersion })}</AppText>
+        </View>
       </ScrollView>
 
-      <Modal visible={langOpen} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setLangOpen(false)}>
-        <Pressable style={[styles.scrim, { backgroundColor: p.scrim }]} onPress={() => setLangOpen(false)}>
-          <View style={[styles.sheet, { backgroundColor: p.card, borderColor: p.border }]}>
-            {(['id', 'en'] as Lang[]).map((l, i) => (
-              <View key={l}>
-                {i > 0 ? <Divider /> : null}
-                <Pressable
-                  onPress={() => {
-                    setLangOpen(false);
-                    onLanguage(l);
-                  }}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: lang === l }}
-                  android_ripple={{ color: p.accentSoft }}
-                  style={styles.option}
-                >
-                  <AppText weight={lang === l ? 'medium' : 'regular'} style={{ color: p.text, fontSize: 17 }}>
-                    {t(l === 'id' ? 'lang.id' : 'lang.en')}
-                  </AppText>
-                  {lang === l ? <Icon name="check" size={22} color={p.accent} /> : null}
-                </Pressable>
-              </View>
-            ))}
-          </View>
+      <OptionSheet<Lang>
+        visible={langOpen}
+        title={t('settings.changeLang')}
+        options={[
+          { key: 'id', label: t('lang.idFull') },
+          { key: 'en', label: t('lang.enFull') },
+        ]}
+        selected={lang}
+        onSelect={l => {
+          setLangOpen(false);
+          onLanguage(l);
+        }}
+        onClose={() => setLangOpen(false)}
+      />
+
+      <OptionSheet<Theme>
+        visible={themeOpen}
+        title={t('settings.changeTheme')}
+        options={[
+          { key: 'system', label: t('settings.system') },
+          { key: 'light', label: t('settings.light') },
+          { key: 'dark', label: t('settings.dark') },
+        ]}
+        selected={theme}
+        onSelect={m => {
+          setThemeOpen(false);
+          onTheme(m);
+        }}
+        onClose={() => setThemeOpen(false)}
+      />
+
+      <Modal visible={aboutOpen} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setAboutOpen(false)}>
+        <Pressable style={[styles.scrim, { backgroundColor: p.scrim }]} onPress={() => setAboutOpen(false)}>
+          <Pressable
+            onPress={() => undefined}
+            style={[styles.about, { backgroundColor: p.sheet, borderColor: p.border }, glassShadow(p, true)]}
+          >
+            <Image source={require('../assets/logo.png')} style={styles.aboutLogo} />
+            <AppText weight="bold" style={{ color: p.text, fontSize: 24, marginTop: 14 }}>
+              AirTransfer
+            </AppText>
+            <AppText style={{ color: p.muted, fontSize: 14, marginTop: 2 }}>{t('settings.version', { v: appVersion })}</AppText>
+            <AppText style={{ color: p.text, fontSize: 15, lineHeight: 23, marginTop: 16, textAlign: 'center' }}>
+              {t('settings.aboutText')}
+            </AppText>
+            <AppText weight="medium" style={{ color: p.muted, fontSize: 13, marginTop: 18, alignSelf: 'flex-start' }}>
+              {t('about.license').toUpperCase()}
+            </AppText>
+            <AppText style={{ color: p.muted, fontSize: 14, lineHeight: 21, marginTop: 4, alignSelf: 'flex-start' }}>
+              {t('about.licenseText')}
+            </AppText>
+            <Pressable
+              onPress={() => Linking.openURL(REPO_URL).catch(() => undefined)}
+              accessibilityRole="link"
+              style={styles.repo}
+            >
+              <Icon name="link" size={20} color={p.accent} />
+              <AppText weight="medium" style={{ color: p.accent, fontSize: 15 }}>
+                {t('about.repo')}
+              </AppText>
+            </Pressable>
+            <Pressable
+              onPress={() => setAboutOpen(false)}
+              accessibilityRole="button"
+              style={[styles.close, { backgroundColor: p.accent }]}
+            >
+              <AppText weight="medium" style={{ color: p.onAccent, fontSize: 16 }}>
+                {t('about.close')}
+              </AppText>
+            </Pressable>
+          </Pressable>
         </Pressable>
       </Modal>
     </View>
@@ -265,18 +229,15 @@ export function SettingsScreen({
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
-  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 12, minHeight: 56 },
-  back: { minWidth: 96, minHeight: 44, flexDirection: 'row', alignItems: 'center' },
-  topTitle: { fontSize: 18, textAlign: 'center' },
-  scroll: { paddingHorizontal: 24, paddingTop: 20, paddingBottom: 40 },
-  section: { fontSize: 22, marginTop: 30, marginBottom: 14 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 20, paddingHorizontal: 18 },
-  resetRow: { paddingVertical: 16, paddingHorizontal: 18, minHeight: 52, justifyContent: 'center' },
-  dropdown: { minHeight: 44, minWidth: 128, borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  segWrap: { width: SEG_W * 2 + 8, height: 44, borderRadius: 14, padding: 4, flexDirection: 'row' },
-  seg: { width: SEG_W, alignItems: 'center', justifyContent: 'center' },
-  segPill: { position: 'absolute', top: 4, left: 4, width: SEG_W, height: 36, borderRadius: 11, borderWidth: 1 },
-  scrim: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
-  sheet: { width: '100%', maxWidth: 360, borderRadius: 22, borderWidth: 1, overflow: 'hidden' },
-  option: { minHeight: 60, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  scroll: { paddingHorizontal: 20, paddingBottom: 28 },
+  label: { fontSize: 13.5, letterSpacing: 1.6, marginTop: 24, marginBottom: 10, marginLeft: 4 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 16, paddingHorizontal: 16 },
+  resetRow: { paddingVertical: 14, paddingHorizontal: 18, minHeight: 50, justifyContent: 'center' },
+  brand: { alignItems: 'center', marginTop: 34 },
+  brandLogo: { width: 76, height: 78, borderRadius: 22 },
+  scrim: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28 },
+  about: { width: '100%', maxWidth: 380, borderRadius: 28, borderWidth: 1, padding: 22, alignItems: 'center' },
+  aboutLogo: { width: 72, height: 74, borderRadius: 20 },
+  repo: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 18, alignSelf: 'flex-start', minHeight: 40 },
+  close: { marginTop: 14, minHeight: 50, alignSelf: 'stretch', borderRadius: 25, alignItems: 'center', justifyContent: 'center' },
 });

@@ -1,10 +1,10 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import type { HistoryItem, Status } from '../native';
-import { AppHeader, AppText, Card, Divider, useApp } from '../ui/kit';
-import { PowerButton, RadarIcon } from '../ui/PowerButton';
-import { CompactRow } from '../ui/HistoryRow';
-import { formatSize } from '../format';
+import { AppHeader, AppText, Card, GestureFrame, Icon, IconTile, OutlineButton, SectionHeader, useApp } from '../ui/kit';
+import { PowerButton } from '../ui/PowerButton';
+import { LiveRow, TransferRow } from '../ui/Rows';
+import { formatSizeOrZero, formatSpeed } from '../format';
 
 export function HomeScreen({
   status,
@@ -13,7 +13,9 @@ export function HomeScreen({
   onToggle,
   onSeeAll,
   onSettings,
+  onDevices,
   onOpenItem,
+  onRemoveItem,
   onClearPending,
 }: {
   status: Status;
@@ -22,13 +24,15 @@ export function HomeScreen({
   onToggle: () => void;
   onSeeAll: () => void;
   onSettings: () => void;
+  onDevices: () => void;
   onOpenItem: (id: string) => void;
+  onRemoveItem: (id: string) => void;
   onClearPending: () => void;
 }) {
   const { p, t, lang } = useApp();
   const on = status.running;
 
-  // Judul status memudar masuk setiap kali berganti.
+  // Kata status memudar masuk setiap kali berganti.
   const fade = useRef(new Animated.Value(1)).current;
   useEffect(() => {
     fade.setValue(0);
@@ -44,8 +48,8 @@ export function HomeScreen({
           ? t('home.busyTransferring')
           : null;
 
-  const title = on ? t('home.readyTitle') : t('home.offTitle');
-  const sub = on ? (busyText ?? t('home.readySub')) : t('home.offSub');
+  const statusColor = on ? p.ok : p.danger;
+  const desc = on ? (busyText ?? t('home.descOn')) : t('home.descOff');
 
   const pendingLabel = status.pendingLink
     ? status.pendingLink
@@ -54,96 +58,116 @@ export function HomeScreen({
       : (status.pendingFileName ?? '');
   const hasPending = !!status.pendingLink || status.pendingFileCount > 0;
 
+  const recent = history.slice(0, status.xferActive ? 1 : 2);
+
   return (
     <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
       <AppHeader onSettings={onSettings} />
 
-      <AppText weight="bold" accessibilityRole="header" style={[styles.h1, { color: p.text }]}>
-        {t('home.title')}
-      </AppText>
-
-      <View style={styles.hero}>
-        <RadarIcon on={on} />
-        <Animated.View style={[styles.heroText, { opacity: fade }]}>
-          <AppText weight="medium" style={{ color: p.text, fontSize: 28, textAlign: 'center' }}>
-            {title}
+      {/* Kartu Gesture Transfer */}
+      <Card style={styles.hero}>
+        <Pressable onPress={onDevices} accessibilityRole="button" accessibilityLabel={t('nav.devices')} style={styles.heroTop}>
+          <GestureFrame size={86} color={p.accent}>
+            <Icon name="hand" size={46} color={p.accent} />
+          </GestureFrame>
+          <View style={[styles.vline, { backgroundColor: p.divider }]} />
+          <Animated.View style={[styles.flex, { opacity: fade }]}>
+            <AppText weight="medium" style={{ color: p.text, fontSize: 19 }}>
+              {t('home.gesture')}
+            </AppText>
+            <View style={styles.statusRow}>
+              <AppText weight="bold" style={{ color: statusColor, fontSize: 38, letterSpacing: 0.4 }}>
+                {on ? t('home.statusOn') : t('home.statusOff')}
+              </AppText>
+              <View style={[styles.dot, { backgroundColor: statusColor }]} />
+            </View>
+            <AppText style={{ color: p.muted, fontSize: 14.5, lineHeight: 21, marginTop: 4 }}>{desc}</AppText>
+          </Animated.View>
+          <View style={styles.chev}>
+            <Icon name="chevron_right" size={24} color={p.muted} />
+          </View>
+        </Pressable>
+        <PowerButton on={on} busy={busy} label={on ? t('home.btnOn') : t('home.btnOff')} onPress={onToggle} />
+        {on && !status.cameraOn ? (
+          <AppText style={{ color: p.accent, fontSize: 14, marginTop: 12, textAlign: 'center' }}>
+            {t('home.cameraHint')}
           </AppText>
-          <AppText style={{ color: p.muted, fontSize: 16, textAlign: 'center', marginTop: 10, lineHeight: 23 }}>
-            {sub}
-          </AppText>
-        </Animated.View>
-      </View>
+        ) : null}
+      </Card>
 
-      <PowerButton on={on} busy={busy} label={on ? t('home.btnOn') : t('home.btnOff')} onPress={onToggle} />
-
-      <AppText style={{ color: p.muted, fontSize: 15, lineHeight: 24, marginTop: 20 }}>{t('home.hint')}</AppText>
-      {on && !status.cameraOn ? (
-        <AppText style={{ color: p.accent, fontSize: 14, marginTop: 8 }}>{t('home.cameraHint')}</AppText>
-      ) : null}
+      {/* Statistik */}
+      <Card style={styles.stats}>
+        <View style={styles.statCell}>
+          <Icon name="database" size={38} color={p.accent} />
+          <View style={styles.flex}>
+            <AppText style={{ color: p.muted, fontSize: 14 }}>{t('home.total')}</AppText>
+            <AppText weight="bold" style={{ color: p.text, fontSize: 22, marginTop: 2 }}>
+              {formatSizeOrZero(status.totalBytes, lang)}
+            </AppText>
+          </View>
+        </View>
+        <View style={[styles.vline, { backgroundColor: p.divider, height: 46 }]} />
+        <View style={styles.statCell}>
+          <Icon name="bolt" size={36} color={p.accent} />
+          <View style={styles.flex}>
+            <AppText style={{ color: p.muted, fontSize: 14 }}>{t('home.best')}</AppText>
+            <AppText weight="bold" style={{ color: p.text, fontSize: 22, marginTop: 2 }}>
+              {formatSpeed(status.bestSpeed, lang)}
+            </AppText>
+          </View>
+        </View>
+      </Card>
 
       {hasPending ? (
         <Card style={styles.pending}>
+          <IconTile icon={status.pendingLink ? 'link' : 'file'} color={p.accent} size={50} />
           <View style={styles.flex}>
             <AppText weight="medium" style={{ color: p.muted, fontSize: 12, letterSpacing: 0.8 }}>
               {t('home.pending').toUpperCase()}
             </AppText>
-            <AppText weight="medium" numberOfLines={1} style={{ color: p.text, fontSize: 16, marginTop: 4 }}>
+            <AppText weight="medium" numberOfLines={1} style={{ color: p.text, fontSize: 16, marginTop: 3 }}>
               {pendingLabel}
             </AppText>
-            {status.pendingFileSize > 0 ? (
-              <AppText style={{ color: p.muted, fontSize: 13, marginTop: 2 }}>
-                {formatSize(status.pendingFileSize, lang)}
-              </AppText>
-            ) : null}
           </View>
-          <Pressable
-            onPress={onClearPending}
-            accessibilityRole="button"
-            accessibilityLabel={t('home.remove')}
-            style={({ pressed }) => [styles.removeBtn, { borderColor: p.btnBorder, backgroundColor: pressed ? p.accentSoft : p.btnFill }]}
-          >
-            <AppText weight="medium" style={{ color: p.text, fontSize: 14 }}>
-              {t('home.remove')}
-            </AppText>
-          </Pressable>
+          <OutlineButton label={t('home.remove')} onPress={onClearPending} />
         </Card>
       ) : null}
 
-      <View style={styles.recentHeader}>
-        <AppText weight="medium" accessibilityRole="header" style={{ color: p.text, fontSize: 24 }}>
-          {t('home.recent')}
-        </AppText>
-        <Pressable onPress={onSeeAll} hitSlop={10} accessibilityRole="link" style={styles.seeAll}>
-          <AppText weight="medium" style={{ color: p.accent, fontSize: 16 }}>
-            {t('home.seeAll')}
-          </AppText>
-        </Pressable>
+      {/* Transfer terbaru */}
+      <SectionHeader title={t('home.recentTitle')} action={t('home.seeAll')} onAction={onSeeAll} />
+      <View style={styles.list}>
+        {status.xferActive ? <LiveRow status={status} variant="compact" /> : null}
+        {recent.map(item => (
+          <TransferRow
+            key={item.id}
+            item={item}
+            variant="compact"
+            onOpen={() => onOpenItem(item.id)}
+            onRemove={() => onRemoveItem(item.id)}
+          />
+        ))}
+        {!status.xferActive && recent.length === 0 ? (
+          <Card style={styles.empty}>
+            <AppText style={{ color: p.muted, fontSize: 15.5 }}>{t('home.empty')}</AppText>
+          </Card>
+        ) : null}
       </View>
-
-      <Card style={{ overflow: 'hidden' }}>
-        {history.length === 0 ? (
-          <AppText style={{ color: p.muted, fontSize: 15, padding: 20 }}>{t('home.empty')}</AppText>
-        ) : (
-          history.slice(0, 2).map((item, i) => (
-            <View key={item.id}>
-              {i > 0 ? <Divider inset={16} /> : null}
-              <CompactRow item={item} onPress={() => onOpenItem(item.id)} />
-            </View>
-          ))
-        )}
-      </Card>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: { paddingHorizontal: 24, paddingBottom: 32 },
-  h1: { fontSize: 36, marginTop: 20 },
-  hero: { alignItems: 'center', marginTop: 8, marginBottom: 18 },
-  heroText: { alignItems: 'center', marginTop: 4, paddingHorizontal: 8 },
   flex: { flex: 1, minWidth: 0 },
-  pending: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, marginTop: 20 },
-  removeBtn: { minHeight: 40, paddingHorizontal: 16, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  recentHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 32, marginBottom: 14 },
-  seeAll: { minHeight: 44, justifyContent: 'center' },
+  scroll: { paddingHorizontal: 20, paddingBottom: 24 },
+  hero: { marginTop: 22, padding: 18, gap: 18 },
+  heroTop: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  vline: { width: StyleSheet.hairlineWidth * 2, alignSelf: 'stretch' },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 2 },
+  dot: { width: 13, height: 13, borderRadius: 7 },
+  chev: { alignSelf: 'flex-start' },
+  stats: { marginTop: 16, paddingVertical: 20, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 14 },
+  statCell: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0 },
+  pending: { marginTop: 16, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14 },
+  list: { gap: 12 },
+  empty: { padding: 20 },
 });

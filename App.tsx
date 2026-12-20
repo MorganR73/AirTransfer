@@ -20,21 +20,26 @@ import { Lang, makeT } from './src/i18n';
 import { Mode, PALETTES } from './src/theme';
 import { requestAllPermissions } from './src/permissions';
 import { AppText, Ctx } from './src/ui/kit';
+import { Background } from './src/ui/Background';
 import { Tab, TabBar } from './src/ui/TabBar';
 import { HomeScreen } from './src/screens/HomeScreen';
-import { HistoryScreen } from './src/screens/HistoryScreen';
+import { DevicesScreen } from './src/screens/DevicesScreen';
+import { FilesScreen } from './src/screens/FilesScreen';
+import { TransfersScreen } from './src/screens/TransfersScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { FeedbackScreen } from './src/screens/FeedbackScreen';
 
-type Route = Tab | 'settings' | 'feedback';
+type Route = Tab | 'feedback';
 
-const APP_VERSION = '1.0.0';
+// Cadangan bila versi dari sistem tidak terbaca; versi sebenarnya dibaca dari paket aplikasi.
+const APP_VERSION = '1.0.1-beta';
 
 const DEFAULT_SETTINGS: NativeSettings = {
   language: 'id',
   theme: 'system',
   folderLabel: 'Download/AirTransfer',
   customFolder: false,
+  appVersion: '',
 };
 
 export default function App() {
@@ -137,11 +142,7 @@ function Root() {
         setRoute('settings');
         return true;
       }
-      if (route === 'settings') {
-        setRoute('home');
-        return true;
-      }
-      if (route === 'history') {
+      if (route !== 'home') {
         setRoute('home');
         return true;
       }
@@ -237,7 +238,7 @@ function Root() {
     Native.setSetting('language', l);
   }, []);
 
-  const changeTheme = useCallback((m: Mode) => {
+  const changeTheme = useCallback((m: NativeSettings['theme']) => {
     setSettings(s => ({ ...s, theme: m }));
     Native.setSetting('theme', m);
   }, []);
@@ -258,15 +259,22 @@ function Root() {
     setSettings(s => ({ ...s, folderLabel: label, customFolder: false }));
   }, []);
 
-  const showTabs = route === 'home' || route === 'history';
+  const clearHistory = useCallback(async () => {
+    await Native.clearHistory();
+    loadHistory();
+  }, [loadHistory]);
+
+  const showTabs = route !== 'feedback';
+  const version = settings.appVersion || APP_VERSION;
 
   return (
     <Ctx.Provider value={ctx}>
-      <View style={[styles.root, { backgroundColor: p.bg, paddingTop: insets.top }]}>
+      <Background mode={mode}>
+      <View style={[styles.root, { paddingTop: insets.top }]}>
         <StatusBar
           barStyle={mode === 'dark' ? 'light-content' : 'dark-content'}
-          backgroundColor={p.bg}
-          translucent={false}
+          backgroundColor="transparent"
+          translucent
         />
 
         {ready ? (
@@ -286,27 +294,32 @@ function Root() {
                   history={history}
                   busy={busy}
                   onToggle={toggleService}
-                  onSeeAll={() => go('history')}
+                  onSeeAll={() => go('transfers')}
                   onSettings={() => go('settings')}
+                  onDevices={() => go('devices')}
                   onOpenItem={openItem}
+                  onRemoveItem={removeItem}
                   onClearPending={clearPending}
                 />
               )}
-              {route === 'history' && (
-                <HistoryScreen
+              {route === 'devices' && <DevicesScreen status={status} busy={busy} onToggle={toggleService} />}
+              {route === 'files' && <FilesScreen history={history} onOpenItem={openItem} onRemoveItem={removeItem} />}
+              {route === 'transfers' && (
+                <TransfersScreen
+                  status={status}
                   history={history}
-                  onSettings={() => go('settings')}
                   onOpenItem={openItem}
                   onRemoveItem={removeItem}
+                  onClear={clearHistory}
                 />
               )}
               {route === 'settings' && (
                 <SettingsScreen
-                  mode={mode}
+                  theme={settings.theme}
                   lang={lang}
                   folderLabel={settings.folderLabel}
                   customFolder={settings.customFolder}
-                  onBack={() => go('home')}
+                  appVersion={version}
                   onLanguage={changeLanguage}
                   onTheme={changeTheme}
                   onPickFolder={pickFolder}
@@ -314,7 +327,7 @@ function Root() {
                   onFeedback={() => go('feedback')}
                 />
               )}
-              {route === 'feedback' && <FeedbackScreen onBack={() => go('settings')} appVersion={APP_VERSION} />}
+              {route === 'feedback' && <FeedbackScreen onBack={() => go('settings')} appVersion={version} />}
             </Animated.View>
 
             {showTabs ? <TabBar tab={route as Tab} onChange={go} /> : <View style={{ height: insets.bottom }} />}
@@ -329,7 +342,7 @@ function Root() {
           onRequestClose={() => setLinkPrompt(null)}
         >
           <View style={[styles.scrim, { backgroundColor: p.scrim }]}>
-            <View style={[styles.dialog, { backgroundColor: p.card, borderColor: p.border }]}>
+            <View style={[styles.dialog, { backgroundColor: p.sheet, borderColor: p.border }]}>
               <AppText weight="medium" style={{ color: p.text, fontSize: 20 }}>
                 {t('link.title')}
               </AppText>
@@ -367,6 +380,7 @@ function Root() {
           </View>
         </Modal>
       </View>
+      </Background>
     </Ctx.Provider>
   );
 }

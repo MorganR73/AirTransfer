@@ -34,6 +34,14 @@ class AirBubble(
     private val sizePx = (SIZE_DP * density).toInt()
 
     private var view: TextView? = null
+
+    /** Dipanggil setiap bubble bergeser (tombol batal ikut menempel). */
+    var onMoved: (() -> Unit)? = null
+
+    val centerX: Int get() = params.x + sizePx / 2
+    val centerY: Int get() = params.y + sizePx / 2
+    val radiusPx: Float get() = sizePx / 2f
+
     private val background = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
         setColor(OFF_COLOR)
@@ -97,6 +105,7 @@ class AirBubble(
                         params.y = startY + dy
                         try {
                             wm.updateViewLayout(tv, params)
+                            onMoved?.invoke()
                         } catch (e: Exception) {
                             Log.w(TAG, "updateViewLayout", e)
                         }

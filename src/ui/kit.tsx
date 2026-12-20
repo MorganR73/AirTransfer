@@ -1,6 +1,7 @@
 import React, { createContext, useContext } from 'react';
 import {
   Image,
+  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -37,30 +38,50 @@ export function AppText({ weight = 'regular', style, ...rest }: TextProps & { we
 // ---------------------------------------------------------------- ikon PNG yang bisa diwarnai
 
 const ICONS = {
+  alert: require('../assets/icons/alert.png'),
   android: require('../assets/icons/android.png'),
+  archive: require('../assets/icons/archive.png'),
+  arrow_down: require('../assets/icons/arrow_down.png'),
+  arrow_up: require('../assets/icons/arrow_up.png'),
+  bolt: require('../assets/icons/bolt.png'),
+  bulb: require('../assets/icons/bulb.png'),
   check: require('../assets/icons/check.png'),
   chevron_down: require('../assets/icons/chevron_down.png'),
   chevron_left: require('../assets/icons/chevron_left.png'),
   chevron_right: require('../assets/icons/chevron_right.png'),
   close: require('../assets/icons/close.png'),
+  database: require('../assets/icons/database.png'),
+  devices: require('../assets/icons/devices.png'),
   file: require('../assets/icons/file.png'),
   file_chart: require('../assets/icons/file_chart.png'),
   file_sheet: require('../assets/icons/file_sheet.png'),
   file_text: require('../assets/icons/file_text.png'),
   file_zip: require('../assets/icons/file_zip.png'),
   folder: require('../assets/icons/folder.png'),
+  folder_down: require('../assets/icons/folder_down.png'),
   globe: require('../assets/icons/globe.png'),
+  hand: require('../assets/icons/hand.png'),
   history: require('../assets/icons/history.png'),
   home: require('../assets/icons/home.png'),
   image: require('../assets/icons/image.png'),
   info: require('../assets/icons/info.png'),
   link: require('../assets/icons/link.png'),
   message: require('../assets/icons/message.png'),
+  more: require('../assets/icons/more.png'),
+  music: require('../assets/icons/music.png'),
+  play: require('../assets/icons/play.png'),
+  plus: require('../assets/icons/plus.png'),
   power: require('../assets/icons/power.png'),
   radio: require('../assets/icons/radio.png'),
+  refresh: require('../assets/icons/refresh.png'),
+  scan: require('../assets/icons/scan.png'),
+  search: require('../assets/icons/search.png'),
   send: require('../assets/icons/send.png'),
   settings: require('../assets/icons/settings.png'),
+  sliders: require('../assets/icons/sliders.png'),
+  swap: require('../assets/icons/swap.png'),
   theme: require('../assets/icons/theme.png'),
+  trash: require('../assets/icons/trash.png'),
   video: require('../assets/icons/video.png'),
 };
 
@@ -77,12 +98,36 @@ export function Icon({ name, size = 24, color }: { name: IconName; size?: number
   );
 }
 
-// ---------------------------------------------------------------- kartu
+// ---------------------------------------------------------------- kartu kaca
 
-export function Card({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+/** Cahaya lembut di sekeliling kartu: kebiruan di mode gelap, bayangan halus di mode terang. */
+export function glassShadow(p: Palette, strong = false): ViewStyle {
+  if (p.mode === 'dark') {
+    return {
+      boxShadow: [
+        { offsetX: 0, offsetY: 0, blurRadius: strong ? 28 : 18, spreadDistance: 0, color: 'rgba(30,140,255,0.30)' },
+      ],
+    };
+  }
+  return {
+    boxShadow: [
+      { offsetX: 0, offsetY: 6, blurRadius: strong ? 28 : 22, spreadDistance: 0, color: 'rgba(60,120,210,0.20)' },
+    ],
+  };
+}
+
+export function Card({
+  children,
+  style,
+  glow = true,
+}: {
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+  glow?: boolean;
+}) {
   const { p } = useApp();
   return (
-    <View style={[styles.card, { backgroundColor: p.card, borderColor: p.border }, style]}>
+    <View style={[styles.card, { backgroundColor: p.card, borderColor: p.border }, glow ? glassShadow(p) : null, style]}>
       {children}
     </View>
   );
@@ -93,35 +138,348 @@ export function Divider({ inset = 0 }: { inset?: number }) {
   return <View style={{ height: StyleSheet.hairlineWidth * 2, backgroundColor: p.divider, marginHorizontal: inset }} />;
 }
 
-// ---------------------------------------------------------------- ikon jenis berkas
+// ---------------------------------------------------------------- ubin ikon dan ikon jenis berkas
 
-export function FileGlyph({ tone, size = 40 }: { tone: FileTone; size?: number }) {
+export function IconTile({
+  icon,
+  color,
+  size = 48,
+}: {
+  icon: IconName;
+  color: string;
+  size?: number;
+}) {
   const { p } = useApp();
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size * 0.3,
+        backgroundColor: p.tile,
+        borderWidth: 1,
+        borderColor: p.tileBorder,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <Icon name={icon} size={size * 0.52} color={color} />
+    </View>
+  );
+}
 
-  if (tone === 'apk' || tone === 'zip') {
-    const bg = tone === 'apk' ? p.tApk : p.tZip;
-    return (
-      <View style={{ width: size, height: size, borderRadius: size * 0.28, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name={tone === 'apk' ? 'android' : 'file_zip'} size={size * 0.62} color="#FFFFFF" />
-      </View>
-    );
-  }
-
-  const map: Record<string, { icon: IconName; color: string }> = {
+export function FileGlyph({ tone, size = 48 }: { tone: FileTone; size?: number }) {
+  const { p } = useApp();
+  const map: Record<FileTone, { icon: IconName; color: string }> = {
     pdf: { icon: 'file_text', color: p.tPdf },
     sheet: { icon: 'file_sheet', color: p.tSheet },
     chart: { icon: 'file_chart', color: p.tChart },
     text: { icon: 'file_text', color: p.tText },
     image: { icon: 'image', color: p.tImage },
     video: { icon: 'video', color: p.tVideo },
+    audio: { icon: 'music', color: p.tAudio },
     link: { icon: 'link', color: p.tLink },
+    apk: { icon: 'android', color: p.tApk },
+    zip: { icon: 'archive', color: p.tZip },
     file: { icon: 'file', color: p.muted },
   };
   const m = map[tone] ?? map.file;
+  return <IconTile icon={m.icon} color={m.color} size={size} />;
+}
+
+// ---------------------------------------------------------------- tombol bulat dan chip
+
+export function RoundButton({
+  icon,
+  onPress,
+  label,
+  size = 46,
+  color,
+}: {
+  icon: IconName;
+  onPress: () => void;
+  label: string;
+  size?: number;
+  color?: string;
+}) {
+  const { p } = useApp();
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => [
+        {
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          backgroundColor: pressed ? p.accentSoft : p.tile,
+          borderWidth: 1,
+          borderColor: p.tileBorder,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        glassShadow(p),
+      ]}
+    >
+      <Icon name={icon} size={size * 0.5} color={color ?? p.text} />
+    </Pressable>
+  );
+}
+
+export function Chip({
+  label,
+  active,
+  onPress,
+}: {
+  label: string;
+  active: boolean;
+  onPress: () => void;
+}) {
+  const { p } = useApp();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={[
+        styles.chip,
+        active
+          ? { backgroundColor: p.chipActive, borderColor: p.chipActive }
+          : { backgroundColor: p.chipFill, borderColor: p.chipBorder },
+      ]}
+    >
+      <AppText weight="medium" style={{ color: active ? p.onChipActive : p.text, fontSize: 14.5 }}>
+        {label}
+      </AppText>
+    </Pressable>
+  );
+}
+
+/** Label status kecil berwarna (mis. Terhubung, Aktif, Mati). */
+export function Pill({ label, color, fill }: { label: string; color: string; fill: string }) {
+  return (
+    <View style={[styles.pill, { backgroundColor: fill, borderColor: color }]}>
+      <AppText weight="medium" style={{ color, fontSize: 13 }}>
+        {label}
+      </AppText>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------- cincin progres (tanpa pustaka tambahan)
+
+export function ProgressRing({
+  size = 52,
+  thickness = 4,
+  progress,
+  color,
+  track,
+  children,
+}: {
+  size?: number;
+  thickness?: number;
+  progress: number;
+  color: string;
+  track: string;
+  children?: React.ReactNode;
+}) {
+  const N = 48;
+  const r = size / 2 - thickness / 2;
+  const segLen = ((2 * Math.PI * r) / N) * 1.3;
+  const lit = Math.round(Math.max(0, Math.min(1, progress)) * N);
+  const segs = [];
+  for (let i = 0; i < N; i++) {
+    segs.push(
+      <View
+        key={i}
+        style={{
+          position: 'absolute',
+          left: size / 2 - thickness / 2,
+          top: size / 2 - segLen / 2,
+          width: thickness,
+          height: segLen,
+          borderRadius: thickness / 2,
+          backgroundColor: i < lit ? color : track,
+          transform: [{ rotate: (i / N) * 360 + 'deg' }, { translateY: -r }],
+        }}
+      />,
+    );
+  }
   return (
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <Icon name={m.icon} size={size * 0.72} color={m.color} />
+      {segs}
+      {children}
     </View>
+  );
+}
+
+/** Tanda status di kanan baris riwayat: centang, tanda seru, atau silang. */
+export function StatusMark({ status, size = 34 }: { status: 'ok' | 'failed' | 'cancelled'; size?: number }) {
+  const { p } = useApp();
+  const color = status === 'ok' ? p.ok : status === 'failed' ? p.danger : p.muted;
+  const icon: IconName = status === 'ok' ? 'check' : status === 'failed' ? 'alert' : 'close';
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        borderWidth: 2,
+        borderColor: color,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <Icon name={icon} size={size * 0.5} color={color} />
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------- bingkai gestur (empat sudut)
+
+export function GestureFrame({
+  size = 84,
+  color,
+  children,
+}: {
+  size?: number;
+  color: string;
+  children?: React.ReactNode;
+}) {
+  const arm = size * 0.3;
+  const t = 3;
+  const base: ViewStyle = { position: 'absolute', width: arm, height: arm, borderColor: color };
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={[base, { top: 0, left: 0, borderTopWidth: t, borderLeftWidth: t, borderTopLeftRadius: 14 }]} />
+      <View style={[base, { top: 0, right: 0, borderTopWidth: t, borderRightWidth: t, borderTopRightRadius: 14 }]} />
+      <View style={[base, { bottom: 0, left: 0, borderBottomWidth: t, borderLeftWidth: t, borderBottomLeftRadius: 14 }]} />
+      <View style={[base, { bottom: 0, right: 0, borderBottomWidth: t, borderRightWidth: t, borderBottomRightRadius: 14 }]} />
+      {children}
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------- judul layar, seksi, header
+
+export function ScreenTitle({
+  title,
+  sub,
+  right,
+}: {
+  title: string;
+  sub?: string;
+  right?: React.ReactNode;
+}) {
+  const { p } = useApp();
+  return (
+    <View style={styles.titleRow}>
+      <View style={styles.flex}>
+        <AppText weight="bold" accessibilityRole="header" style={{ color: p.text, fontSize: 34, letterSpacing: 0.2 }}>
+          {title}
+        </AppText>
+        {sub ? <AppText style={{ color: p.muted, fontSize: 15.5, marginTop: 2 }}>{sub}</AppText> : null}
+      </View>
+      {right}
+    </View>
+  );
+}
+
+export function SectionHeader({
+  title,
+  action,
+  onAction,
+}: {
+  title: string;
+  action?: string;
+  onAction?: () => void;
+}) {
+  const { p } = useApp();
+  return (
+    <View style={styles.sectionRow}>
+      <AppText weight="bold" style={{ color: p.text, fontSize: 24 }}>
+        {title}
+      </AppText>
+      {action ? (
+        onAction ? (
+          <Pressable onPress={onAction} hitSlop={10} accessibilityRole="button" style={styles.actionRow}>
+            <AppText weight="medium" style={{ color: p.accent, fontSize: 16 }}>
+              {action}
+            </AppText>
+            <Icon name="chevron_right" size={20} color={p.accent} />
+          </Pressable>
+        ) : (
+          <AppText weight="medium" style={{ color: p.accent, fontSize: 15 }}>
+            {action}
+          </AppText>
+        )
+      ) : null}
+    </View>
+  );
+}
+
+export function AppHeader({ onSettings }: { onSettings: () => void }) {
+  const { p, t } = useApp();
+  return (
+    <View style={styles.header}>
+      <View style={styles.brand}>
+        <Image source={require('../assets/logo.png')} style={styles.logo} />
+        <AppText weight="medium" style={{ color: p.text, fontSize: 23, letterSpacing: 0.2 }}>
+          AirTransfer
+        </AppText>
+      </View>
+      <RoundButton icon="settings" onPress={onSettings} label={t('nav.settings')} />
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------- lembar pilihan (bahasa, tema, urutan)
+
+export function OptionSheet<K extends string>({
+  visible,
+  title,
+  options,
+  selected,
+  onSelect,
+  onClose,
+}: {
+  visible: boolean;
+  title: string;
+  options: { key: K; label: string }[];
+  selected: K;
+  onSelect: (k: K) => void;
+  onClose: () => void;
+}) {
+  const { p } = useApp();
+  return (
+    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
+      <Pressable style={[styles.scrim, { backgroundColor: p.scrim }]} onPress={onClose}>
+        <View style={[styles.sheet, { backgroundColor: p.sheet, borderColor: p.border }, glassShadow(p, true)]}>
+          <AppText weight="medium" style={{ color: p.muted, fontSize: 14, padding: 18, paddingBottom: 6 }}>
+            {title}
+          </AppText>
+          {options.map((o, i) => (
+            <View key={o.key}>
+              {i > 0 ? <Divider inset={18} /> : null}
+              <Pressable
+                onPress={() => onSelect(o.key)}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: selected === o.key }}
+                android_ripple={{ color: p.accentSoft }}
+                style={styles.option}
+              >
+                <AppText weight={selected === o.key ? 'medium' : 'regular'} style={{ color: p.text, fontSize: 17 }}>
+                  {o.label}
+                </AppText>
+                {selected === o.key ? <Icon name="check" size={22} color={p.accent} /> : null}
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      </Pressable>
+    </Modal>
   );
 }
 
@@ -155,33 +513,9 @@ export function OutlineButton({
   );
 }
 
-// ---------------------------------------------------------------- header (logo + roda gigi)
-
-export function AppHeader({ onSettings }: { onSettings: () => void }) {
-  const { p, t } = useApp();
-  return (
-    <View style={styles.header}>
-      <View style={styles.brand}>
-        <Image source={require('../assets/logo.png')} style={styles.logo} />
-        <AppText weight="medium" style={{ color: p.text, fontSize: 18, letterSpacing: 0.2 }}>
-          AirTransfer
-        </AppText>
-      </View>
-      <Pressable
-        onPress={onSettings}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel={t('settings.title')}
-        style={({ pressed }) => [styles.gear, pressed && { backgroundColor: p.accentSoft }]}
-      >
-        <Icon name="settings" size={26} color={p.text} />
-      </Pressable>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, borderRadius: 24 },
+  flex: { flex: 1, minWidth: 0 },
+  card: { borderWidth: 1, borderRadius: 26 },
   outlineBtn: {
     minHeight: 44,
     paddingHorizontal: 16,
@@ -190,8 +524,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  chip: {
+    minHeight: 40,
+    paddingHorizontal: 18,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pill: { paddingHorizontal: 12, minHeight: 30, borderRadius: 15, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 18 },
+  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 28, marginBottom: 14 },
+  actionRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 12 },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  logo: { width: 33, height: 34, borderRadius: 9 },
-  gear: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  logo: { width: 42, height: 43, borderRadius: 12 },
+  scrim: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
+  sheet: { width: '100%', maxWidth: 360, borderRadius: 24, borderWidth: 1, overflow: 'hidden', paddingBottom: 6 },
+  option: { minHeight: 58, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
 });

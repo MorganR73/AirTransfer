@@ -179,6 +179,8 @@ class AirTransferService : Service(), LifecycleOwner {
     private var cameraProvider: ProcessCameraProvider? = null
     private var cameraWanted = false
     private var bubble: AirBubble? = null
+    private var cancelButton: CancelButton? = null
+    private var cancelling = false
     private var grabAnimator: GrabAnimator? = null
     private var indicator: StatusIndicator? = null
     @Volatile private var palmDots = false
@@ -232,6 +234,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
     // --- sesi pengirim (hub) ---
     private class Peer(val id: String, val joinedAt: Long) {
+        var name = ""
         var connected = false
         var sentMeta = false
         var keySent = false
@@ -269,6 +272,8 @@ class AirTransferService : Service(), LifecycleOwner {
     private var lastPeerName = ""
     private var lastReceivedSize = 0L
     private var lastLoggedPct = -1
+    private var xferStartAt = 0L
+    private var failureRecorded = false
 
     // --- sesi penerima ---
     private var rxMeta: Transfer.Meta? = null
@@ -373,6 +378,7 @@ class AirTransferService : Service(), LifecycleOwner {
             startAsForeground(hasProjection)
         } catch (e: Exception) {
             Log.e(TAG, "startForeground gagal", e)
+            Toast.makeText(applicationContext, "Gagal memulai AirTransfer: ${e.message}", Toast.LENGTH_LONG).show()
             AirTransferState.state = AirTransferState.ERROR
             AirTransferState.message = "Gagal memulai service: ${e.message}"
             stopSelf()
@@ -380,6 +386,7 @@ class AirTransferService : Service(), LifecycleOwner {
         }
 
         AirTransferState.running = true
+        AirTransferTileService.requestRefresh(this)
         setState(AirTransferState.IDLE, "Siap. Kirim: tangan terbuka lalu remas. Terima: remas lalu buka tangan.")
 
         registry.currentState = Lifecycle.State.STARTED
@@ -409,6 +416,8 @@ class AirTransferService : Service(), LifecycleOwner {
             val b = AirBubble(this) { toggleCamera() }
             if (b.show()) {
                 bubble = b
+                cancelButton = CancelButton(this, b) { cancelByUser() }
+                mainHandler.post(cancelWatcher)
                 setMessage("Ketuk bubble AT untuk menyalakan kamera")
             } else {
                 startCamera()
@@ -483,6 +492,93 @@ class AirTransferService : Service(), LifecycleOwner {
         }
     }
 
+    // =====================================================================
+    // Pembatalan oleh pengguna (tombol X merah di sisi bubble)
+    // =====================================================================
+
+    private val cancelWatcher = object : Runnable {
+        override fun run() {
+            refreshCancelButton()
+            publishPeers()
+            if (AirTransferState.running) mainHandler.postDelayed(this, 250L)
+        }
+    }
+
+    /**
+     * Boleh dibatalkan bila: layanan aktif, bubble tampil, bubble Aktif (kamera menyala), dan ada yang bisa dibatalkan:
+     * sesi yang sedang berjalan (gestur, mencari, mengirim, menerima) atau berkas/link yang menunggu digestur.
+     */
+    private fun cancellable(): Boolean {
+        if (!AirTransferState.running || bubble == null || !AirTransferState.cameraOn) return false
+        if (cancelling || sendDone) return false
+        val inSession = state == AirTransferState.GRABBING || state == AirTransferState.ARMED ||
+            state == AirTransferState.RECEIVING || state == AirTransferState.TRANSFERRING
+        val pending = AirTransferState.pendingLink != null || AirTransferState.pendingFiles != null
+        return inSession || pending
+    }
+
+    private fun refreshCancelButton() {
+        val button = cancelButton ?: return
+        if (cancellable()) button.show() else button.hide()
+    }
+
+    private fun cancelByUser() {
+        if (!AirTransferState.running || cancelling) return
+        cancelling = true
+        AirTransferState.log("Dibatalkan pengguna (state=$state)")
+        buzz()
+        grabAnimator?.cancel()
+
+        // Hentikan aliran data berkas yang sedang berjalan dan buang salinan parsial di penerima.
+        for (id in filePayloads.keys.toList()) {
+            try {
+                client.cancelPayload(id)
+            } catch (e: Exception) {
+                Log.w(TAG, "cancelPayload", e)
+            }
+        }
+        for ((id, payload) in rxFilePayloads.entries.toList()) {
+            try {
+                client.cancelPayload(id)
+                payload.asFile()?.let { deleteNearbyCopy(it) }
+            } catch (e: Exception) {
+                Log.w(TAG, "batal terima", e)
+            }
+        }
+
+        // Berkas/link yang menunggu gestur ikut dibatalkan.
+        clearPendingLink()
+        clearPendingFiles()
+
+        if (state == AirTransferState.IDLE) {
+            cancelling = false
+            setMessage("Dibatalkan")
+            return
+        }
+
+        if (isReceiver) {
+            cancelReceive("Dibatalkan") // memberi tahu pengirim, lalu menutup sesi
+        } else {
+            for ((id, peer) in peers) {
+                if (peer.connected) sendBytes(id, byteArrayOf(Transfer.MSG_CANCEL))
+            }
+            mainHandler.postDelayed({ endSession("Dibatalkan") }, 150L)
+        }
+    }
+
+    /** Bluetooth / Wi-Fi / Lokasi mati saat gestur: beri tahu dengan jelas, bukan hanya mengubah teks notifikasi. */
+    private fun failRadio(text: String) {
+        buzz()
+        mainHandler.post {
+            try {
+                Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Log.w(TAG, "toast", e)
+            }
+        }
+        endSession(text)
+    }
+
     private fun toggleCamera() {
         if (!AirTransferState.running) return
         if (cameraWanted) stopCamera() else startCamera()
@@ -506,6 +602,8 @@ class AirTransferService : Service(), LifecycleOwner {
             Log.e(TAG, "unbind camera", e)
         }
         AirTransferState.publishPreview(null)
+        cancelButton?.destroy()
+        cancelButton = null
         bubble?.hide()
         bubble = null
         grabAnimator?.cancel()
@@ -527,6 +625,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
         registry.currentState = Lifecycle.State.DESTROYED
         AirTransferState.reset()
+        AirTransferTileService.requestRefresh(this)
         super.onDestroy()
     }
 
@@ -1016,6 +1115,9 @@ class AirTransferService : Service(), LifecycleOwner {
         progressTouchedAt = 0L
         awaitingProjection = false
         lastLoggedPct = -1
+        xferStartAt = 0L
+        failureRecorded = false
+        AirTransferState.clearTransfer()
         AirTransferState.confirmCallback = null
 
         rxMeta = null
@@ -1030,8 +1132,10 @@ class AirTransferService : Service(), LifecycleOwner {
     }
 
     private fun endSession(text: String) {
+        recordFailureIfAny(text)
         mainHandler.removeCallbacks(timeoutRunnable)
         mainHandler.removeCallbacks(holdWatcher)
+        cancelling = false
         hideIndicator()
         AirTransferState.log("Sesi selesai: $text")
         try {
@@ -1322,12 +1426,118 @@ class AirTransferService : Service(), LifecycleOwner {
         photoObserver = null
     }
 
-    private fun recordHistory(kind: String, name: String, uri: String?, mime: String, size: Long, url: String?) {
+    // ---------- Progres, statistik, dan riwayat keluar ----------
+
+    private fun outFileLabel(): String {
+        val files = outFiles ?: return ""
+        return if (files.size == 1) files[0].name else "${files.size} berkas"
+    }
+
+    private fun offerLabel(): String {
+        val offer = rxOffer ?: return ""
+        return if (offer.size == 1) offer[0].name else "${offer.size} berkas"
+    }
+
+    private fun publishProgress(outgoing: Boolean, name: String, peer: String, done: Long, total: Long) {
+        val now = SystemClock.elapsedRealtime()
+        if (xferStartAt == 0L) xferStartAt = now
+        val elapsed = (now - xferStartAt).coerceAtLeast(1L)
+        AirTransferState.xferOut = outgoing
+        AirTransferState.xferName = name
+        AirTransferState.xferPeer = peer
+        AirTransferState.xferDone = done
+        AirTransferState.xferTotal = total
+        AirTransferState.xferSpeed = done * 1000L / elapsed
+        AirTransferState.xferActive = true
+    }
+
+    /** Nama perangkat yang sedang tersambung, untuk layar Devices. */
+    private fun publishPeers() {
+        val names = ArrayList<String>()
+        if (isReceiver) {
+            if (receiverConnected && lastPeerName.isNotEmpty()) names.add(lastPeerName)
+        } else {
+            for (peer in peers.values) if (peer.name.isNotEmpty()) names.add(peer.name)
+        }
+        AirTransferState.peerNames = names
+    }
+
+    /** Pengirim: catat yang terkirim ke riwayat dan tambahkan ke statistik. */
+    private fun recordOutgoing() {
+        val peerName = selectedPeer?.let { peers[it]?.name } ?: ""
+        val files = outFiles
+        if (files != null) {
+            for (f in files) {
+                recordHistory(
+                    if (f.mime.startsWith("image/")) "image" else "file",
+                    f.name, f.uri.toString(), f.mime, f.size, null, "out", "ok", peerName, ""
+                )
+            }
+            val bytes = fileTotalBytes
+            if (bytes > 0L) {
+                val elapsed = if (xferStartAt > 0L) SystemClock.elapsedRealtime() - xferStartAt else 0L
+                AppPrefs.addStats(this, bytes, if (elapsed > 0L) bytes * 1000L / elapsed else 0L)
+            }
+        } else if (prepared?.kind == Transfer.KIND_LINK) {
+            val url = AirTransferState.pendingLink
+            if (url != null) {
+                recordHistory("link", LinkPolicy.hostOf(url) ?: "link", null, "text/uri-list", 0L, url, "out", "ok", peerName, "")
+            }
+        } else {
+            val shot = shotFile
+            recordHistory(
+                "image", shot?.name ?: "Screenshot", null, "image/jpeg", shot?.length() ?: 0L, null,
+                "out", "ok", peerName, ""
+            )
+        }
+    }
+
+    /** Berkas yang sudah mulai mengalir tapi sesi berakhir sebelum selesai: catat sebagai gagal/dibatalkan. */
+    private fun recordFailureIfAny(reason: String) {
+        if (failureRecorded || sendDone) return
+        val status = if (cancelling) "cancelled" else "failed"
+        val out = outFiles
+        if (!isReceiver && out != null && fileAccepted) {
+            failureRecorded = true
+            val peerName = selectedPeer?.let { peers[it]?.name } ?: ""
+            for (f in out) {
+                recordHistory(
+                    if (f.mime.startsWith("image/")) "image" else "file",
+                    f.name, null, f.mime, f.size, null, "out", status, peerName, reason
+                )
+            }
+        } else if (isReceiver && rxAccepted) {
+            val offer = rxOffer ?: return
+            failureRecorded = true
+            for (o in offer) {
+                if (!rxFilePayloads.containsKey(o.payloadId)) continue // sudah tersimpan
+                recordHistory(
+                    if (o.mime.startsWith("image/")) "image" else "file",
+                    o.name, null, o.mime, o.size, null, "in", status, lastPeerName, reason
+                )
+            }
+        }
+    }
+
+    private fun recordHistory(
+        kind: String,
+        name: String,
+        uri: String?,
+        mime: String,
+        size: Long,
+        url: String?,
+        dir: String = "in",
+        status: String = "ok",
+        device: String = lastPeerName,
+        error: String = ""
+    ) {
         try {
             val now = System.currentTimeMillis()
             HistoryStore.add(
                 this,
-                HistoryStore.Item("$now-${(0..9999).random()}", kind, name, lastPeerName, size, now, uri, mime, url)
+                HistoryStore.Item(
+                    "$now-${(0..9999).random()}", kind, name, device, size, now, uri, mime, url, dir, status, error
+                )
             )
         } catch (e: Exception) {
             Log.w(TAG, "catat riwayat gagal", e)
@@ -1457,7 +1667,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
     private fun startAdvertising() {
         radioProblem()?.let {
-            endSession(it)
+            failRadio(it)
             return
         }
 
@@ -1711,6 +1921,7 @@ class AirTransferService : Service(), LifecycleOwner {
         if (fileAccepted) return
         fileAccepted = true
         tl("Penerima setuju, berkas dikirim")
+        xferStartAt = SystemClock.elapsedRealtime()
         setMessage("Mengirim berkas…")
         scheduleTimeout(FILE_STALL_TIMEOUT_MS)
         showProgress(0f)
@@ -1745,6 +1956,9 @@ class AirTransferService : Service(), LifecycleOwner {
         if (outFiles == null || id != selectedPeer || !filePayloads.containsKey(update.payloadId)) return
         fileProgress[update.payloadId] = update.bytesTransferred
         peers[id]?.let { updateSendProgress(it) }
+        publishProgress(
+            true, outFileLabel(), peers[id]?.name ?: "", fileProgress.values.sum(), fileTotalBytes
+        )
         logFileProgress(fileFraction())
         touchProgress()
     }
@@ -1770,6 +1984,7 @@ class AirTransferService : Service(), LifecycleOwner {
     private fun completeSend() {
         sendDone = true
         tl("Terkirim")
+        recordOutgoing()
         if (prepared?.kind == Transfer.KIND_LINK) clearPendingLink()
         if (outFiles != null) clearPendingFiles()
         setMessage("Terkirim")
@@ -1786,7 +2001,7 @@ class AirTransferService : Service(), LifecycleOwner {
      */
     private fun beginSeek(releaseNow: Boolean) {
         radioProblem()?.let {
-            endSession(it)
+            failRadio(it)
             return
         }
 
@@ -1942,7 +2157,9 @@ class AirTransferService : Service(), LifecycleOwner {
                     client.rejectConnection(id)
                     return
                 }
-                peers[id] = Peer(id, SystemClock.elapsedRealtime())
+                peers[id] = Peer(id, SystemClock.elapsedRealtime()).also {
+                    it.name = info.endpointName.removePrefix("AirTransfer-")
+                }
                 tl("Koneksi dimulai dengan ${info.endpointName} (${peers.size}/$MAX_PEERS)")
                 resuming = false
                 setState(
@@ -2126,6 +2343,12 @@ class AirTransferService : Service(), LifecycleOwner {
                 return
             }
 
+            Transfer.MSG_CANCEL -> {
+                // Pengirim membatalkan lewat tombol X.
+                if (isReceiver && state != AirTransferState.IDLE) endSession("Pengirim membatalkan")
+                return
+            }
+
             else -> return
         }
 
@@ -2198,6 +2421,7 @@ class AirTransferService : Service(), LifecycleOwner {
         if (rxAccepted) return
         val id = endpointId ?: return
         rxAccepted = true
+        xferStartAt = SystemClock.elapsedRealtime()
         sendBytes(id, byteArrayOf(Transfer.MSG_ACCEPT))
         tl("Berkas disetujui")
         setMessage("Menerima berkas…")
@@ -2214,6 +2438,7 @@ class AirTransferService : Service(), LifecycleOwner {
     private fun onReceiveFileProgress(update: PayloadTransferUpdate) {
         if (!rxAccepted || !rxFilePayloads.containsKey(update.payloadId)) return
         rxFileProgress[update.payloadId] = update.bytesTransferred
+        publishProgress(false, offerLabel(), lastPeerName, rxFileProgress.values.sum(), rxOfferTotal)
         if (rxOfferTotal > 0L) {
             val f = (rxFileProgress.values.sum().toFloat() / rxOfferTotal).coerceIn(0f, 1f)
             showProgress(f)
@@ -2264,6 +2489,10 @@ class AirTransferService : Service(), LifecycleOwner {
         if (rxFileSaved.size < offer.size) return
 
         // Semua berkas tersimpan.
+        if (rxOfferTotal > 0L) {
+            val elapsed = if (xferStartAt > 0L) SystemClock.elapsedRealtime() - xferStartAt else 0L
+            AppPrefs.addStats(this, rxOfferTotal, if (elapsed > 0L) rxOfferTotal * 1000L / elapsed else 0L)
+        }
         endpointId?.let { sendBytes(it, byteArrayOf(Transfer.MSG_DONE)) }
         hideIndicator()
         buzz()

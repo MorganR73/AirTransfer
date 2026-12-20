@@ -36,6 +36,25 @@ class AirTransferModule(
         map.putBoolean("linkUnseen", AirTransferState.linkUnseen)
         map.putInt("historyRev", HistoryStore.rev)
 
+        map.putBoolean("xferActive", AirTransferState.xferActive)
+        map.putBoolean("xferOut", AirTransferState.xferOut)
+        map.putString("xferName", AirTransferState.xferName)
+        map.putString("xferPeer", AirTransferState.xferPeer)
+        map.putDouble("xferDone", AirTransferState.xferDone.toDouble())
+        map.putDouble("xferTotal", AirTransferState.xferTotal.toDouble())
+        map.putDouble("xferSpeed", AirTransferState.xferSpeed.toDouble())
+        map.putDouble("totalBytes", AppPrefs.totalBytes(reactContext).toDouble())
+        map.putDouble("bestSpeed", AppPrefs.bestSpeed(reactContext).toDouble())
+        map.putString("deviceName", DeviceNames.friendly(reactContext))
+
+        val peers = Arguments.createArray()
+        AirTransferState.peerNames.forEach { peers.pushString(it) }
+        map.putArray("peers", peers)
+
+        val radios = Arguments.createArray()
+        StartGate.missingRadios(reactContext).forEach { radios.pushString(it.name.lowercase()) }
+        map.putArray("radiosOff", radios)
+
         val files = AirTransferState.pendingFiles
         map.putInt("pendingFileCount", files?.size ?: 0)
         map.putString("pendingFileName", files?.firstOrNull()?.name)
@@ -106,9 +125,21 @@ class AirTransferModule(
             return
         }
         try {
-            val intent = Intent(reactContext, AirTransferService::class.java)
-                .setAction(AirTransferService.ACTION_START)
-            ContextCompat.startForegroundService(reactContext, intent)
+            if (StartGate.missingRadios(reactContext).isNotEmpty()) {
+                // Bluetooth / Wi-Fi / Lokasi masih mati: ServiceStartActivity meminta pengguna menyalakannya lewat
+                // sistem, lalu memulai layanan sendiri setelah semuanya siap.
+                val intent = Intent(reactContext, ServiceStartActivity::class.java)
+                val activity = reactContext.currentActivity
+                if (activity != null) {
+                    activity.startActivity(intent)
+                } else {
+                    reactContext.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            } else {
+                val intent = Intent(reactContext, AirTransferService::class.java)
+                    .setAction(AirTransferService.ACTION_START)
+                ContextCompat.startForegroundService(reactContext, intent)
+            }
             promise.resolve(statusMap())
         } catch (e: Exception) {
             promise.reject("START_ERROR", e.message, e)
@@ -163,6 +194,13 @@ class AirTransferModule(
         map.putString("theme", AppPrefs.get(reactContext, AppPrefs.KEY_THEME, "system"))
         map.putString("folderLabel", AppPrefs.folderLabel(reactContext))
         map.putBoolean("customFolder", AppPrefs.getTree(reactContext) != null)
+        val version = try {
+            @Suppress("DEPRECATION")
+            reactContext.packageManager.getPackageInfo(reactContext.packageName, 0).versionName ?: ""
+        } catch (e: Exception) {
+            ""
+        }
+        map.putString("appVersion", version)
         promise.resolve(map)
     }
 

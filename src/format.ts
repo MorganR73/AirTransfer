@@ -58,7 +58,7 @@ export function formatWhen(ts: number, lang: Lang, today: string, yesterday: str
 }
 
 export type FileTone =
-  | 'pdf' | 'sheet' | 'chart' | 'text' | 'zip' | 'apk' | 'image' | 'video' | 'link' | 'file';
+  | 'pdf' | 'sheet' | 'chart' | 'text' | 'zip' | 'apk' | 'image' | 'video' | 'audio' | 'link' | 'file';
 
 export function fileTone(name: string, mime: string, kind: string): FileTone {
   if (kind === 'link') {
@@ -70,6 +70,9 @@ export function fileTone(name: string, mime: string, kind: string): FileTone {
   }
   if (mime.startsWith('video/') || ['mp4', 'mkv', 'mov', 'avi', 'webm', '3gp'].includes(ext)) {
     return 'video';
+  }
+  if (mime.startsWith('audio/') || ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'flac', 'opus', 'amr'].includes(ext)) {
+    return 'audio';
   }
   if (ext === 'pdf') {
     return 'pdf';
@@ -90,4 +93,101 @@ export function fileTone(name: string, mime: string, kind: string): FileTone {
     return 'zip';
   }
   return 'file';
+}
+
+export type Category = 'photo' | 'video' | 'doc' | 'audio';
+
+/** Kelompok untuk tab Files: foto, video, audio, dan sisanya dihitung sebagai dokumen. */
+export function fileCategory(name: string, mime: string, kind: string): Category {
+  const tone = fileTone(name, mime, kind);
+  if (tone === 'image') {
+    return 'photo';
+  }
+  if (tone === 'video') {
+    return 'video';
+  }
+  if (tone === 'audio') {
+    return 'audio';
+  }
+  return 'doc';
+}
+
+/** Seperti formatSize, tetapi nol ditulis "0 MB" (untuk statistik). */
+export function formatSizeOrZero(bytes: number, lang: Lang): string {
+  if (!bytes || bytes <= 0) {
+    return lang === 'id' ? '0 MB' : '0 MB';
+  }
+  return formatSize(bytes, lang);
+}
+
+export function formatSpeed(bytesPerSec: number, lang: Lang): string {
+  if (!bytesPerSec || bytesPerSec <= 0) {
+    return '0 MB/s';
+  }
+  const dec = (n: number) => {
+    const s = n.toFixed(1);
+    return lang === 'id' ? s.replace('.', ',') : s;
+  };
+  if (bytesPerSec >= 1024 ** 2) {
+    return dec(bytesPerSec / 1024 ** 2) + ' MB/s';
+  }
+  return Math.max(1, Math.round(bytesPerSec / 1024)) + ' KB/s';
+}
+
+/** "11,3 / 15,7 MB" */
+export function formatProgress(done: number, total: number, lang: Lang): string {
+  const dec = (n: number) => {
+    const s = n.toFixed(1);
+    return lang === 'id' ? s.replace('.', ',') : s;
+  };
+  if (total >= 1024 ** 3) {
+    return dec(done / 1024 ** 3) + ' / ' + dec(total / 1024 ** 3) + ' GB';
+  }
+  if (total >= 1024 ** 2) {
+    return dec(done / 1024 ** 2) + ' / ' + dec(total / 1024 ** 2) + ' MB';
+  }
+  return Math.round(done / 1024) + ' / ' + Math.round(total / 1024) + ' KB';
+}
+
+export function clockOnly(ts: number, lang: Lang): string {
+  return clock(new Date(ts), lang);
+}
+
+/** Kunci hari (YYYY-MM-DD, waktu lokal) untuk mengelompokkan daftar. */
+export function dayKey(ts: number): string {
+  const d = new Date(ts);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+/** Judul grup: Hari Ini / Kemarin / "Sen, 14 Des". */
+export function dayLabel(ts: number, lang: Lang, today: string, yesterday: string): string {
+  const d = new Date(ts);
+  const now = new Date();
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((startOf(now) - startOf(d)) / 86400000);
+  if (diff === 0) {
+    return today;
+  }
+  if (diff === 1) {
+    return yesterday;
+  }
+  const day = DAYS[lang][d.getDay()];
+  const month = MONTHS[lang][d.getMonth()];
+  return lang === 'id' ? `${day}, ${d.getDate()} ${month}` : `${day}, ${month} ${d.getDate()}`;
+}
+
+/** Waktu singkat untuk baris daftar: jam bila hari ini, "Kemarin", atau "14 Des". */
+export function shortWhen(ts: number, lang: Lang, yesterday: string): string {
+  const d = new Date(ts);
+  const now = new Date();
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((startOf(now) - startOf(d)) / 86400000);
+  if (diff === 0) {
+    return clock(d, lang);
+  }
+  if (diff === 1) {
+    return yesterday;
+  }
+  const month = MONTHS[lang][d.getMonth()];
+  return lang === 'id' ? `${d.getDate()} ${month}` : `${month} ${d.getDate()}`;
 }

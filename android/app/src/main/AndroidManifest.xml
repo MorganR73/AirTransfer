@@ -103,6 +103,15 @@
         android:excludeFromRecents="true"
         android:taskAffinity="" />
 
+      <!-- Menyalakan layanan dari ubin / aplikasi: meminta Bluetooth, Wi-Fi, dan Lokasi dinyalakan lewat sistem -->
+      <activity
+        android:name=".ServiceStartActivity"
+        android:exported="false"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar"
+        android:excludeFromRecents="true"
+        android:taskAffinity=""
+        android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode" />
+
       <service
         android:name=".AirTransferService"
         android:exported="false"

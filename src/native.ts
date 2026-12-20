@@ -13,6 +13,20 @@ export type Status = {
   pendingFileCount: number;
   pendingFileName: string | null;
   pendingFileSize: number;
+  // transfer berkas yang sedang berjalan
+  xferActive: boolean;
+  xferOut: boolean;
+  xferName: string;
+  xferPeer: string;
+  xferDone: number;
+  xferTotal: number;
+  xferSpeed: number; // byte/detik
+  // statistik dan info perangkat
+  totalBytes: number;
+  bestSpeed: number; // byte/detik
+  deviceName: string;
+  peers: string[];
+  radiosOff: string[]; // 'bluetooth' | 'wifi' | 'location'
 };
 
 export type NativeSettings = {
@@ -20,6 +34,7 @@ export type NativeSettings = {
   theme: 'system' | 'light' | 'dark';
   folderLabel: string;
   customFolder: boolean;
+  appVersion: string;
 };
 
 export type HistoryItem = {
@@ -32,6 +47,9 @@ export type HistoryItem = {
   uri: string | null;
   mime: string;
   url: string | null;
+  dir: 'in' | 'out';
+  status: 'ok' | 'failed' | 'cancelled';
+  error: string;
 };
 
 type AirTransferNative = {
@@ -70,4 +88,16 @@ export const INITIAL_STATUS: Status = {
   pendingFileCount: 0,
   pendingFileName: null,
   pendingFileSize: 0,
+  xferActive: false,
+  xferOut: false,
+  xferName: '',
+  xferPeer: '',
+  xferDone: 0,
+  xferTotal: 0,
+  xferSpeed: 0,
+  totalBytes: 0,
+  bestSpeed: 0,
+  deviceName: '',
+  peers: [],
+  radiosOff: [],
 };

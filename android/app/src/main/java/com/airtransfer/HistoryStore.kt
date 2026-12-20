@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** Riwayat item yang DITERIMA di perangkat ini. Disimpan sebagai JSON di filesDir (terbaru di depan). */
+/** Riwayat transfer di perangkat ini (diterima dan dikirim, termasuk yang gagal/dibatalkan). Disimpan sebagai JSON di filesDir (terbaru di depan). */
 object HistoryStore {
     private const val FILE = "history.json"
     private const val MAX_ITEMS = 200
@@ -24,7 +24,10 @@ object HistoryStore {
         val time: Long,
         val uri: String?,
         val mime: String,
-        val url: String?
+        val url: String?,
+        val dir: String = "in",      // "in" = diterima, "out" = dikirim
+        val status: String = "ok",   // "ok" | "failed" | "cancelled"
+        val error: String = ""
     )
 
     private fun file(ctx: Context) = File(ctx.filesDir, FILE)
@@ -39,6 +42,9 @@ object HistoryStore {
         put("uri", i.uri ?: JSONObject.NULL)
         put("mime", i.mime)
         put("url", i.url ?: JSONObject.NULL)
+        put("dir", i.dir)
+        put("status", i.status)
+        put("error", i.error)
     }
 
     private fun fromJson(o: JSONObject) = Item(
@@ -50,7 +56,10 @@ object HistoryStore {
         o.optLong("time", 0L),
         if (o.isNull("uri")) null else o.optString("uri"),
         o.optString("mime", "application/octet-stream"),
-        if (o.isNull("url")) null else o.optString("url")
+        if (o.isNull("url")) null else o.optString("url"),
+        o.optString("dir", "in"),
+        o.optString("status", "ok"),
+        o.optString("error", "")
     )
 
     @Synchronized

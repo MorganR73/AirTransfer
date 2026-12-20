@@ -10,6 +10,8 @@ object AppPrefs {
     const val KEY_LANGUAGE = "language"   // "id" | "en"
     const val KEY_THEME = "theme"         // "system" | "light" | "dark"
     private const val KEY_TREE = "storage_tree"
+    private const val KEY_TOTAL = "stat_total_bytes"
+    private const val KEY_BEST = "stat_best_speed"
 
     const val DEFAULT_FOLDER_LABEL = "Download/AirTransfer"
 
@@ -20,6 +22,20 @@ object AppPrefs {
     fun set(ctx: Context, key: String, value: String) {
         prefs(ctx).edit().putString(key, value).apply()
     }
+
+    /** Menambah total byte yang berhasil ditransfer dan mencatat kecepatan terbaik (byte/detik). */
+    @Synchronized
+    fun addStats(ctx: Context, bytes: Long, speed: Long) {
+        val p = prefs(ctx)
+        p.edit()
+            .putLong(KEY_TOTAL, p.getLong(KEY_TOTAL, 0L) + bytes.coerceAtLeast(0L))
+            .putLong(KEY_BEST, maxOf(p.getLong(KEY_BEST, 0L), speed))
+            .apply()
+    }
+
+    fun totalBytes(ctx: Context): Long = prefs(ctx).getLong(KEY_TOTAL, 0L)
+
+    fun bestSpeed(ctx: Context): Long = prefs(ctx).getLong(KEY_BEST, 0L)
 
     fun getTree(ctx: Context): String? = prefs(ctx).getString(KEY_TREE, null)
 
