@@ -33,18 +33,18 @@ function Row({
   const { p } = useApp();
   const body = (
     <View style={styles.row}>
-      <IconTile icon={icon} color={p.accent} size={50} />
+      <IconTile icon={icon} color={p.accent} size={42} />
       <View style={styles.flex}>
-        <AppText weight="medium" style={{ color: p.text, fontSize: 18 }}>
+        <AppText weight="medium" style={{ color: p.text, fontSize: 15 }}>
           {title}
         </AppText>
         {sub ? (
-          <AppText numberOfLines={2} style={{ color: p.muted, fontSize: 14.5, marginTop: 3 }}>
+          <AppText numberOfLines={2} style={{ color: p.muted, fontSize: 12, marginTop: 2 }}>
             {sub}
           </AppText>
         ) : null}
       </View>
-      {onPress ? <Icon name="chevron_right" size={24} color={p.muted} /> : null}
+      {onPress ? <Icon name="chevron_right" size={20} color={p.muted} /> : null}
     </View>
   );
   if (!onPress) {
@@ -121,7 +121,7 @@ export function SettingsScreen({
                 android_ripple={{ color: p.accentSoft }}
                 style={styles.resetRow}
               >
-                <AppText weight="medium" style={{ color: p.accent, fontSize: 15 }}>
+                <AppText weight="medium" style={{ color: p.accent, fontSize: 13 }}>
                   {t('settings.folderReset')}
                 </AppText>
               </Pressable>
@@ -143,10 +143,10 @@ export function SettingsScreen({
 
         <View style={styles.brand}>
           <Image source={require('../assets/logo.png')} style={styles.brandLogo} />
-          <AppText weight="medium" style={{ color: p.text, fontSize: 21, marginTop: 12 }}>
+          <AppText weight="medium" style={{ color: p.text, fontSize: 18, marginTop: 10 }}>
             AirTransfer
           </AppText>
-          <AppText style={{ color: p.muted, fontSize: 14, marginTop: 2 }}>{t('settings.version', { v: appVersion })}</AppText>
+          <AppText style={{ color: p.muted, fontSize: 12, marginTop: 2 }}>{t('settings.version', { v: appVersion })}</AppText>
         </View>
       </ScrollView>
 
@@ -188,17 +188,17 @@ export function SettingsScreen({
             style={[styles.about, { backgroundColor: p.sheet, borderColor: p.border }, glassShadow(p, true)]}
           >
             <Image source={require('../assets/logo.png')} style={styles.aboutLogo} />
-            <AppText weight="bold" style={{ color: p.text, fontSize: 24, marginTop: 14 }}>
+            <AppText weight="bold" style={{ color: p.text, fontSize: 20, marginTop: 12 }}>
               AirTransfer
             </AppText>
-            <AppText style={{ color: p.muted, fontSize: 14, marginTop: 2 }}>{t('settings.version', { v: appVersion })}</AppText>
-            <AppText style={{ color: p.text, fontSize: 15, lineHeight: 23, marginTop: 16, textAlign: 'center' }}>
+            <AppText style={{ color: p.muted, fontSize: 12, marginTop: 2 }}>{t('settings.version', { v: appVersion })}</AppText>
+            <AppText style={{ color: p.text, fontSize: 13, lineHeight: 20, marginTop: 14, textAlign: 'center' }}>
               {t('settings.aboutText')}
             </AppText>
-            <AppText weight="medium" style={{ color: p.muted, fontSize: 13, marginTop: 18, alignSelf: 'flex-start' }}>
+            <AppText weight="medium" style={{ color: p.muted, fontSize: 11, marginTop: 16, alignSelf: 'flex-start' }}>
               {t('about.license').toUpperCase()}
             </AppText>
-            <AppText style={{ color: p.muted, fontSize: 14, lineHeight: 21, marginTop: 4, alignSelf: 'flex-start' }}>
+            <AppText style={{ color: p.muted, fontSize: 12, lineHeight: 18, marginTop: 4, alignSelf: 'flex-start' }}>
               {t('about.licenseText')}
             </AppText>
             <Pressable
@@ -206,8 +206,8 @@ export function SettingsScreen({
               accessibilityRole="link"
               style={styles.repo}
             >
-              <Icon name="link" size={20} color={p.accent} />
-              <AppText weight="medium" style={{ color: p.accent, fontSize: 15 }}>
+              <Icon name="link" size={18} color={p.accent} />
+              <AppText weight="medium" style={{ color: p.accent, fontSize: 13 }}>
                 {t('about.repo')}
               </AppText>
             </Pressable>
@@ -216,7 +216,7 @@ export function SettingsScreen({
               accessibilityRole="button"
               style={[styles.close, { backgroundColor: p.accent }]}
             >
-              <AppText weight="medium" style={{ color: p.onAccent, fontSize: 16 }}>
+              <AppText weight="medium" style={{ color: p.onAccent, fontSize: 14 }}>
                 {t('about.close')}
               </AppText>
             </Pressable>
@@ -229,15 +229,15 @@ export function SettingsScreen({
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
-  scroll: { paddingHorizontal: 20, paddingBottom: 28 },
-  label: { fontSize: 13.5, letterSpacing: 1.6, marginTop: 24, marginBottom: 10, marginLeft: 4 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 16, paddingHorizontal: 16 },
-  resetRow: { paddingVertical: 14, paddingHorizontal: 18, minHeight: 50, justifyContent: 'center' },
-  brand: { alignItems: 'center', marginTop: 34 },
-  brandLogo: { width: 76, height: 78, borderRadius: 22 },
-  scrim: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28 },
-  about: { width: '100%', maxWidth: 380, borderRadius: 28, borderWidth: 1, padding: 22, alignItems: 'center' },
-  aboutLogo: { width: 72, height: 74, borderRadius: 20 },
-  repo: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 18, alignSelf: 'flex-start', minHeight: 40 },
-  close: { marginTop: 14, minHeight: 50, alignSelf: 'stretch', borderRadius: 25, alignItems: 'center', justifyContent: 'center' },
+  scroll: { paddingHorizontal: 16, paddingBottom: 24 },
+  label: { fontSize: 12, letterSpacing: 1.5, marginTop: 18, marginBottom: 8, marginLeft: 4 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14 },
+  resetRow: { paddingVertical: 12, paddingHorizontal: 16, minHeight: 44, justifyContent: 'center' },
+  brand: { alignItems: 'center', marginTop: 26 },
+  brandLogo: { width: 60, height: 62, borderRadius: 17 },
+  scrim: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
+  about: { width: '100%', maxWidth: 340, borderRadius: 24, borderWidth: 1, padding: 20, alignItems: 'center' },
+  aboutLogo: { width: 56, height: 58, borderRadius: 16 },
+  repo: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, alignSelf: 'flex-start', minHeight: 36 },
+  close: { marginTop: 12, minHeight: 44, alignSelf: 'stretch', borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
 });

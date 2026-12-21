@@ -72,14 +72,14 @@ export function TransfersScreen({
   const summary = (icon: IconName, label: string, n: number, bytes: number) => (
     <Card style={styles.sumCard}>
       <View style={[styles.sumIcon, { borderColor: p.btnBorderOn }]}>
-        <Icon name={icon} size={20} color={p.accent} />
+        <Icon name={icon} size={16} color={p.accent} />
       </View>
       <View style={styles.flex}>
-        <AppText style={{ color: p.muted, fontSize: 13 }}>{label}</AppText>
-        <AppText weight="bold" style={{ color: p.text, fontSize: 19, marginTop: 1 }}>
+        <AppText style={{ color: p.muted, fontSize: 11 }}>{label}</AppText>
+        <AppText weight="bold" style={{ color: p.text, fontSize: 15, marginTop: 1 }}>
           {t('transfers.filesN', { n })}
         </AppText>
-        <AppText style={{ color: p.muted, fontSize: 12.5 }}>{formatSize(bytes, lang) || '0 MB'}</AppText>
+        <AppText style={{ color: p.muted, fontSize: 11 }}>{formatSize(bytes, lang) || '0 MB'}</AppText>
       </View>
     </Card>
   );
@@ -107,7 +107,7 @@ export function TransfersScreen({
               accessibilityState={{ selected: active }}
               style={[styles.segItem, active ? { backgroundColor: p.chipActive } : null]}
             >
-              <AppText weight="medium" style={{ color: active ? p.onChipActive : p.text, fontSize: 16 }}>
+              <AppText weight="medium" style={{ color: active ? p.onChipActive : p.text, fontSize: 13.5 }}>
                 {x.label}
               </AppText>
             </Pressable>
@@ -129,7 +129,7 @@ export function TransfersScreen({
 
       {groups.length === 0 && !liveVisible ? (
         <Card style={styles.empty}>
-          <AppText style={{ color: p.muted, fontSize: 15.5 }}>{t('transfers.empty')}</AppText>
+          <AppText style={{ color: p.muted, fontSize: 13.5 }}>{t('transfers.empty')}</AppText>
         </Card>
       ) : null}
 
@@ -155,12 +155,12 @@ export function TransfersScreen({
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
-  scroll: { paddingHorizontal: 20, paddingBottom: 24 },
-  seg: { marginTop: 20, height: 56, borderRadius: 28, borderWidth: 1, padding: 5, flexDirection: 'row' },
-  segItem: { flex: 1, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
-  sumRow: { flexDirection: 'row', gap: 12, marginTop: 16 },
-  sumCard: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
-  sumIcon: { width: 40, height: 40, borderRadius: 14, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  list: { gap: 12 },
-  empty: { marginTop: 24, padding: 20 },
+  scroll: { paddingHorizontal: 16, paddingBottom: 20 },
+  seg: { marginTop: 14, height: 42, borderRadius: 21, borderWidth: 1, padding: 4, flexDirection: 'row' },
+  segItem: { flex: 1, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  sumRow: { flexDirection: 'row', gap: 10, marginTop: 12 },
+  sumCard: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12 },
+  sumIcon: { width: 32, height: 32, borderRadius: 11, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  list: { gap: 10 },
+  empty: { marginTop: 16, padding: 16 },
 });

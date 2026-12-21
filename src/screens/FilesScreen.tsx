@@ -110,7 +110,7 @@ export function FilesScreen({
       />
 
       <View style={[styles.search, { backgroundColor: p.card, borderColor: p.border }]}>
-        <Icon name="search" size={24} color={p.muted} />
+        <Icon name="search" size={20} color={p.muted} />
         <TextInput
           value={query}
           onChangeText={setQuery}
@@ -122,7 +122,7 @@ export function FilesScreen({
         />
         {query ? (
           <Pressable onPress={() => setQuery('')} hitSlop={10} accessibilityRole="button" accessibilityLabel={t('common.cancel')}>
-            <Icon name="close" size={22} color={p.muted} />
+            <Icon name="close" size={18} color={p.muted} />
           </Pressable>
         ) : null}
       </View>
@@ -148,12 +148,12 @@ export function FilesScreen({
                 filter === c.id ? { borderColor: p.btnBorderOn } : null,
               ]}
             >
-              <IconTile icon={c.icon} color={p.accent} size={46} />
+              <IconTile icon={c.icon} color={p.accent} size={40} />
               <View style={styles.flex}>
-                <AppText weight="medium" numberOfLines={1} style={{ color: p.text, fontSize: 17 }}>
+                <AppText weight="medium" numberOfLines={1} style={{ color: p.text, fontSize: 14.5 }}>
                   {t(c.label)}
                 </AppText>
-                <AppText numberOfLines={1} style={{ color: p.muted, fontSize: 13, marginTop: 2 }}>
+                <AppText numberOfLines={1} style={{ color: p.muted, fontSize: 11, marginTop: 1 }}>
                   {t('files.line', { n: stats[c.id].n, size: formatSize(stats[c.id].bytes, lang) || '0 MB' })}
                 </AppText>
               </View>
@@ -170,11 +170,11 @@ export function FilesScreen({
 
       {files.length === 0 ? (
         <Card style={styles.pad}>
-          <AppText style={{ color: p.muted, fontSize: 15, lineHeight: 22 }}>{t('files.empty')}</AppText>
+          <AppText style={{ color: p.muted, fontSize: 13, lineHeight: 19 }}>{t('files.empty')}</AppText>
         </Card>
       ) : shown.length === 0 ? (
         <Card style={styles.pad}>
-          <AppText style={{ color: p.muted, fontSize: 15 }}>{t('files.noMatch')}</AppText>
+          <AppText style={{ color: p.muted, fontSize: 13 }}>{t('files.noMatch')}</AppText>
         </Card>
       ) : (
         <View style={styles.list}>
@@ -205,13 +205,13 @@ export function FilesScreen({
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
-  scroll: { paddingHorizontal: 20, paddingBottom: 24 },
-  search: { marginTop: 20, minHeight: 56, borderRadius: 28, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18 },
-  input: { flex: 1, fontSize: 16.5, paddingVertical: 8 },
-  chips: { gap: 10, paddingVertical: 16 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  scroll: { paddingHorizontal: 16, paddingBottom: 20 },
+  search: { marginTop: 14, minHeight: 44, borderRadius: 22, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 },
+  input: { flex: 1, fontSize: 14, paddingVertical: 6 },
+  chips: { gap: 8, paddingVertical: 12 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   gridCell: { width: '48.5%' },
-  cat: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12 },
-  list: { gap: 12 },
-  pad: { padding: 18 },
+  cat: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10 },
+  list: { gap: 10 },
+  pad: { padding: 16 },
 });

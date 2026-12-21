@@ -1,107 +1,97 @@
-<p align="center">
-  <img src="assets/logo.png" alt="AirTransfer logo" width="120" />
-</p>
+This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
 
-<h1 align="center">AirTransfer</h1>
+# Getting Started
 
-<p align="center">
-  Move files, documents and links between nearby Android devices, with a simple gesture.
-</p>
+> **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
 
----
+## Step 1: Start Metro
 
-## ✨ Features
+First, you will need to run **Metro**, the JavaScript build tool for React Native.
 
-- 🤏 **Gesture-based transfer**: share with a simple grab-and-release gesture
-- 📡 **Bluetooth Low Energy** for finding nearby devices
-- 📶 **Wi-Fi Direct** for fast file transfer
-- 🕘 **History**: see everything received on your phone
-- 🌐 **Change language**
-- 🌗 **Dark / light mode**
-- 📁 **Change storage location**: choose where received files are saved (default: `Download/AirTransfer`)
+To start the Metro dev server, run the following command from the root of your React Native project:
 
-## 🖥 Platform Support
+```sh
+# Using npm
+npm start
 
-| Transfer | Status |
-| --- | --- |
-| Android ↔ Android | ✅ Available |
-| Windows | 🔜 Planned |
-| Linux | 🔜 Planned |
-| iOS | 🔜 Planned |
-
-For now, AirTransfer only supports transfers from **Android to Android**. The goal is to become more flexible and work across other platforms (Windows, Linux, and iOS) in the future.
-
-## 📱 Screenshots
-
-<table align="center">
-  <tr>
-    <th align="center">Light</th>
-    <th align="center">Dark</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/home-light.png" alt="Home (light)" width="260" /></td>
-    <td align="center"><img src="docs/screenshots/home-dark.png" alt="Home (dark)" width="260" /></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/history-light.png" alt="History (light)" width="260" /></td>
-    <td align="center"><img src="docs/screenshots/history-dark.png" alt="History (dark)" width="260" /></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/settings-light.png" alt="Settings (light)" width="260" /></td>
-    <td align="center"><img src="docs/screenshots/settings-dark.png" alt="Settings (dark)" width="260" /></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/settings-about-light.png" alt="Settings, About (light)" width="260" /></td>
-    <td align="center"><img src="docs/screenshots/settings-about-dark.png" alt="Settings, About (dark)" width="260" /></td>
-  </tr>
-</table>
-
-## 🚀 Getting Started
-
-### Install
-
-1. Go to the [Releases](../../releases) page.
-2. Download the latest APK from the **Assets** section.
-3. Allow installation from unknown sources if prompted, then install.
-4. Open AirTransfer on **both** Android devices and grant the permissions it asks for (such as camera and nearby devices / location, which are needed for gesture detection and device discovery).
-
-### Usage
-
-1. Open AirTransfer and turn it **On** on the Home screen, so the phone can send and receive.
-2. On the **sender**, show an open hand to the camera, then make a grab gesture.
-3. On the **receiver**, make a grab gesture, then open your hand.
-4. The transfer starts automatically. Received files, documents and links show up in **History**, and you choose what to open.
-
-> Transfers need two physical Android devices.
-
-## ⚠️ Project Status
-
-**Current version: 1.0.1-beta**
-
-This release already includes the core features of AirTransfer from Android to Android.
-The **UI design is subject to change**, and the **service bubble** is still in its early stages (Mid-Fidelity).
-
-## 🛠 Build from Source
-
-```bash
-git clone https://github.com/MorganR73/AirTransfer.git
-cd AirTransfer
-npm install
-npx react-native run-android
+# OR using Yarn
+yarn start
 ```
 
-Run it on a physical Android device, since Bluetooth LE, Wi-Fi Direct, and camera-based gestures can't be tested reliably on emulators.
+## Step 2: Build and run your app
 
-## 🤝 Contributing
+With Metro running, open a new terminal window/pane from the root of your React Native project, and use one of the following commands to build and run your Android or iOS app:
 
-Contributions are welcome! Please read the [Contributing Guide](CONTRIBUTING.md) before opening a pull request.
+### Android
 
-## 💬 Feedback
+```sh
+# Using npm
+npm run android
 
-Found a bug or have a suggestion? Open an [issue](../../issues), or use **Criticism and suggestions** in the app's Settings.
+# OR using Yarn
+yarn android
+```
 
-## 📜 License
+### iOS
 
-The source code is licensed under the [MIT License](LICENSE).
+For iOS, remember to install CocoaPods dependencies (this only needs to be run on first clone or after updating native deps).
 
-The **AirTransfer name and logo are not covered by the MIT License**. See [TRADEMARK.md](TRADEMARK.md) for details.
+The first time you create a new project, run the Ruby bundler to install CocoaPods itself:
+
+```sh
+bundle install
+```
+
+Then, and every time you update your native dependencies, run:
+
+```sh
+bundle exec pod install
+```
+
+For more information, please visit [CocoaPods Getting Started guide](https://guides.cocoapods.org/using/getting-started.html).
+
+```sh
+# Using npm
+npm run ios
+
+# OR using Yarn
+yarn ios
+```
+
+If everything is set up correctly, you should see your new app running in the Android Emulator, iOS Simulator, or your connected device.
+
+This is one way to run your app — you can also build it directly from Android Studio or Xcode.
+
+## Step 3: Modify your app
+
+Now that you have successfully run the app, let's make changes!
+
+Open `App.tsx` in your text editor of choice and make some changes. When you save, your app will automatically update and reflect these changes — this is powered by [Fast Refresh](https://reactnative.dev/docs/fast-refresh).
+
+When you want to forcefully reload, for example to reset the state of your app, you can perform a full reload:
+
+- **Android**: Press the <kbd>R</kbd> key twice or select **"Reload"** from the **Dev Menu**, accessed via <kbd>Ctrl</kbd> + <kbd>M</kbd> (Windows/Linux) or <kbd>Cmd ⌘</kbd> + <kbd>M</kbd> (macOS).
+- **iOS**: Press <kbd>R</kbd> in iOS Simulator.
+
+## Congratulations! :tada:
+
+You've successfully run and modified your React Native App. :partying_face:
+
+### Now what?
+
+- If you want to add this new React Native code to an existing application, check out the [Integration guide](https://reactnative.dev/docs/integration-with-existing-apps).
+- If you're curious to learn more about React Native, check out the [docs](https://reactnative.dev/docs/getting-started).
+
+# Troubleshooting
+
+If you're having issues getting the above steps to work, see the [Troubleshooting](https://reactnative.dev/docs/troubleshooting) page.
+
+# Learn More
+
+To learn more about React Native, take a look at the following resources:
+
+- [React Native Website](https://reactnative.dev) - learn more about React Native.
+- [Getting Started](https://reactnative.dev/docs/environment-setup) - an **overview** of React Native and how setup your environment.
+- [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
+- [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
+- [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.

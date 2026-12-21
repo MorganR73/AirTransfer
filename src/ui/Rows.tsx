@@ -76,15 +76,15 @@ export function TransferRow({
       accessibilityHint={t('common.delete')}
     >
       <Card style={styles.row}>
-        <Thumb item={item} size={58} />
+        <Thumb item={item} size={52} />
         <View style={styles.flex}>
-          <AppText weight="medium" numberOfLines={1} style={{ color: p.text, fontSize: 17 }}>
+          <AppText weight="medium" numberOfLines={1} style={{ color: p.text, fontSize: 15 }}>
             {item.name}
           </AppText>
-          <AppText numberOfLines={1} style={{ color: subColor, fontSize: 14, marginTop: 3 }}>
+          <AppText numberOfLines={1} style={{ color: subColor, fontSize: 12, marginTop: 2 }}>
             {sub}
           </AppText>
-          <AppText numberOfLines={1} style={{ color: p.muted, fontSize: 13.5, marginTop: 2 }}>
+          <AppText numberOfLines={1} style={{ color: p.muted, fontSize: 12, marginTop: 1 }}>
             {meta}
           </AppText>
         </View>
@@ -109,20 +109,20 @@ export function LiveRow({ status, variant }: { status: Status; variant: 'compact
 
   return (
     <Card style={styles.row}>
-      <FileGlyph tone={fileTone(status.xferName, '', 'file')} size={58} />
+      <FileGlyph tone={fileTone(status.xferName, '', 'file')} size={52} />
       <View style={styles.flex}>
-        <AppText weight="medium" numberOfLines={1} style={{ color: p.text, fontSize: 17 }}>
+        <AppText weight="medium" numberOfLines={1} style={{ color: p.text, fontSize: 15 }}>
           {status.xferName}
         </AppText>
-        <AppText numberOfLines={1} style={{ color: p.muted, fontSize: 14, marginTop: 3 }}>
+        <AppText numberOfLines={1} style={{ color: p.muted, fontSize: 12, marginTop: 2 }}>
           {sub}
         </AppText>
-        <AppText numberOfLines={1} style={{ color: p.muted, fontSize: 13.5, marginTop: 2 }}>
+        <AppText numberOfLines={1} style={{ color: p.muted, fontSize: 12, marginTop: 1 }}>
           {meta}
         </AppText>
       </View>
-      <ProgressRing size={56} thickness={5} progress={frac} color={p.accent} track={p.divider}>
-        <AppText weight="medium" style={{ color: p.text, fontSize: 14 }}>
+      <ProgressRing size={44} thickness={4} progress={frac} color={p.accent} track={p.divider}>
+        <AppText weight="medium" style={{ color: p.text, fontSize: 11.5 }}>
           {pct}%
         </AppText>
       </ProgressRing>
@@ -145,17 +145,17 @@ export function FileRow({
   return (
     <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={item.name}>
       <Card style={styles.row}>
-        <Thumb item={item} size={58} />
+        <Thumb item={item} size={52} />
         <View style={styles.flex}>
-          <AppText weight="medium" numberOfLines={1} style={{ color: p.text, fontSize: 17 }}>
+          <AppText weight="medium" numberOfLines={1} style={{ color: p.text, fontSize: 15 }}>
             {item.name}
           </AppText>
-          <AppText numberOfLines={1} style={{ color: p.muted, fontSize: 14, marginTop: 4 }}>
+          <AppText numberOfLines={1} style={{ color: p.muted, fontSize: 12, marginTop: 3 }}>
             {meta}
           </AppText>
         </View>
         <Pressable onPress={onMenu} hitSlop={10} accessibilityRole="button" style={styles.more}>
-          <Icon name="more" size={24} color={p.muted} />
+          <Icon name="more" size={20} color={p.muted} />
         </Pressable>
       </Card>
     </Pressable>
@@ -164,6 +164,6 @@ export function FileRow({
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14 },
-  more: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12 },
+  more: { width: 32, height: 40, alignItems: 'center', justifyContent: 'center' },
 });

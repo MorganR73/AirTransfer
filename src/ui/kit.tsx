@@ -32,7 +32,7 @@ const FONT: Record<Weight, string> = {
 };
 
 export function AppText({ weight = 'regular', style, ...rest }: TextProps & { weight?: Weight }) {
-  return <Text {...rest} style={[{ fontFamily: FONT[weight] }, style]} />;
+  return <Text maxFontSizeMultiplier={1.15} {...rest} style={[{ fontFamily: FONT[weight] }, style]} />;
 }
 
 // ---------------------------------------------------------------- ikon PNG yang bisa diwarnai
@@ -52,17 +52,20 @@ const ICONS = {
   close: require('../assets/icons/close.png'),
   database: require('../assets/icons/database.png'),
   devices: require('../assets/icons/devices.png'),
+  devices_fill: require('../assets/icons/devices_fill.png'),
   file: require('../assets/icons/file.png'),
   file_chart: require('../assets/icons/file_chart.png'),
   file_sheet: require('../assets/icons/file_sheet.png'),
   file_text: require('../assets/icons/file_text.png'),
   file_zip: require('../assets/icons/file_zip.png'),
   folder: require('../assets/icons/folder.png'),
+  folder_fill: require('../assets/icons/folder_fill.png'),
   folder_down: require('../assets/icons/folder_down.png'),
   globe: require('../assets/icons/globe.png'),
   hand: require('../assets/icons/hand.png'),
   history: require('../assets/icons/history.png'),
   home: require('../assets/icons/home.png'),
+  home_fill: require('../assets/icons/home_fill.png'),
   image: require('../assets/icons/image.png'),
   info: require('../assets/icons/info.png'),
   link: require('../assets/icons/link.png'),
@@ -78,8 +81,10 @@ const ICONS = {
   search: require('../assets/icons/search.png'),
   send: require('../assets/icons/send.png'),
   settings: require('../assets/icons/settings.png'),
+  settings_fill: require('../assets/icons/settings_fill.png'),
   sliders: require('../assets/icons/sliders.png'),
   swap: require('../assets/icons/swap.png'),
+  swap_bold: require('../assets/icons/swap_bold.png'),
   theme: require('../assets/icons/theme.png'),
   trash: require('../assets/icons/trash.png'),
   video: require('../assets/icons/video.png'),
@@ -105,13 +110,15 @@ export function glassShadow(p: Palette, strong = false): ViewStyle {
   if (p.mode === 'dark') {
     return {
       boxShadow: [
-        { offsetX: 0, offsetY: 0, blurRadius: strong ? 28 : 18, spreadDistance: 0, color: 'rgba(30,140,255,0.30)' },
+        { offsetX: 0, offsetY: 0, blurRadius: strong ? 24 : 16, spreadDistance: 0, color: 'rgba(30,140,255,0.32)' },
+        { offsetX: 0, offsetY: 1, blurRadius: 8, spreadDistance: 0, color: 'rgba(140,210,255,0.16)', inset: true },
       ],
     };
   }
   return {
     boxShadow: [
-      { offsetX: 0, offsetY: 6, blurRadius: strong ? 28 : 22, spreadDistance: 0, color: 'rgba(60,120,210,0.20)' },
+      { offsetX: 0, offsetY: 5, blurRadius: strong ? 24 : 18, spreadDistance: 0, color: 'rgba(60,120,210,0.20)' },
+      { offsetX: 0, offsetY: 1, blurRadius: 6, spreadDistance: 0, color: 'rgba(255,255,255,0.9)', inset: true },
     ],
   };
 }
@@ -193,7 +200,7 @@ export function RoundButton({
   icon,
   onPress,
   label,
-  size = 46,
+  size = 40,
   color,
 }: {
   icon: IconName;
@@ -250,7 +257,7 @@ export function Chip({
           : { backgroundColor: p.chipFill, borderColor: p.chipBorder },
       ]}
     >
-      <AppText weight="medium" style={{ color: active ? p.onChipActive : p.text, fontSize: 14.5 }}>
+      <AppText weight="medium" style={{ color: active ? p.onChipActive : p.text, fontSize: 13 }}>
         {label}
       </AppText>
     </Pressable>
@@ -261,7 +268,7 @@ export function Chip({
 export function Pill({ label, color, fill }: { label: string; color: string; fill: string }) {
   return (
     <View style={[styles.pill, { backgroundColor: fill, borderColor: color }]}>
-      <AppText weight="medium" style={{ color, fontSize: 13 }}>
+      <AppText weight="medium" style={{ color, fontSize: 11.5 }}>
         {label}
       </AppText>
     </View>
@@ -316,7 +323,7 @@ export function ProgressRing({
 }
 
 /** Tanda status di kanan baris riwayat: centang, tanda seru, atau silang. */
-export function StatusMark({ status, size = 34 }: { status: 'ok' | 'failed' | 'cancelled'; size?: number }) {
+export function StatusMark({ status, size = 28 }: { status: 'ok' | 'failed' | 'cancelled'; size?: number }) {
   const { p } = useApp();
   const color = status === 'ok' ? p.ok : status === 'failed' ? p.danger : p.muted;
   const icon: IconName = status === 'ok' ? 'check' : status === 'failed' ? 'alert' : 'close';
@@ -340,7 +347,7 @@ export function StatusMark({ status, size = 34 }: { status: 'ok' | 'failed' | 'c
 // ---------------------------------------------------------------- bingkai gestur (empat sudut)
 
 export function GestureFrame({
-  size = 84,
+  size = 72,
   color,
   children,
 }: {
@@ -348,15 +355,28 @@ export function GestureFrame({
   color: string;
   children?: React.ReactNode;
 }) {
-  const arm = size * 0.3;
-  const t = 3;
+  const { p } = useApp();
+  const arm = size * 0.34;
+  const t = 2.5;
+  const r = 9;
   const base: ViewStyle = { position: 'absolute', width: arm, height: arm, borderColor: color };
   return (
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <View style={[base, { top: 0, left: 0, borderTopWidth: t, borderLeftWidth: t, borderTopLeftRadius: 14 }]} />
-      <View style={[base, { top: 0, right: 0, borderTopWidth: t, borderRightWidth: t, borderTopRightRadius: 14 }]} />
-      <View style={[base, { bottom: 0, left: 0, borderBottomWidth: t, borderLeftWidth: t, borderBottomLeftRadius: 14 }]} />
-      <View style={[base, { bottom: 0, right: 0, borderBottomWidth: t, borderRightWidth: t, borderBottomRightRadius: 14 }]} />
+      <View
+        style={{
+          position: 'absolute',
+          top: 5,
+          left: 5,
+          right: 5,
+          bottom: 5,
+          borderRadius: 14,
+          backgroundColor: p.tile,
+        }}
+      />
+      <View style={[base, { top: 0, left: 0, borderTopWidth: t, borderLeftWidth: t, borderTopLeftRadius: r }]} />
+      <View style={[base, { top: 0, right: 0, borderTopWidth: t, borderRightWidth: t, borderTopRightRadius: r }]} />
+      <View style={[base, { bottom: 0, left: 0, borderBottomWidth: t, borderLeftWidth: t, borderBottomLeftRadius: r }]} />
+      <View style={[base, { bottom: 0, right: 0, borderBottomWidth: t, borderRightWidth: t, borderBottomRightRadius: r }]} />
       {children}
     </View>
   );
@@ -377,10 +397,10 @@ export function ScreenTitle({
   return (
     <View style={styles.titleRow}>
       <View style={styles.flex}>
-        <AppText weight="bold" accessibilityRole="header" style={{ color: p.text, fontSize: 34, letterSpacing: 0.2 }}>
+        <AppText weight="bold" accessibilityRole="header" style={{ color: p.text, fontSize: 27, letterSpacing: 0.2 }}>
           {title}
         </AppText>
-        {sub ? <AppText style={{ color: p.muted, fontSize: 15.5, marginTop: 2 }}>{sub}</AppText> : null}
+        {sub ? <AppText style={{ color: p.muted, fontSize: 13, marginTop: 1 }}>{sub}</AppText> : null}
       </View>
       {right}
     </View>
@@ -399,19 +419,19 @@ export function SectionHeader({
   const { p } = useApp();
   return (
     <View style={styles.sectionRow}>
-      <AppText weight="bold" style={{ color: p.text, fontSize: 24 }}>
+      <AppText weight="bold" style={{ color: p.text, fontSize: 19 }}>
         {title}
       </AppText>
       {action ? (
         onAction ? (
           <Pressable onPress={onAction} hitSlop={10} accessibilityRole="button" style={styles.actionRow}>
-            <AppText weight="medium" style={{ color: p.accent, fontSize: 16 }}>
+            <AppText weight="medium" style={{ color: p.accent, fontSize: 13 }}>
               {action}
             </AppText>
-            <Icon name="chevron_right" size={20} color={p.accent} />
+            <Icon name="chevron_right" size={16} color={p.accent} />
           </Pressable>
         ) : (
-          <AppText weight="medium" style={{ color: p.accent, fontSize: 15 }}>
+          <AppText weight="medium" style={{ color: p.accent, fontSize: 12.5 }}>
             {action}
           </AppText>
         )
@@ -426,7 +446,7 @@ export function AppHeader({ onSettings }: { onSettings: () => void }) {
     <View style={styles.header}>
       <View style={styles.brand}>
         <Image source={require('../assets/logo.png')} style={styles.logo} />
-        <AppText weight="medium" style={{ color: p.text, fontSize: 23, letterSpacing: 0.2 }}>
+        <AppText weight="medium" style={{ color: p.text, fontSize: 19, letterSpacing: 0.2 }}>
           AirTransfer
         </AppText>
       </View>
@@ -457,7 +477,7 @@ export function OptionSheet<K extends string>({
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
       <Pressable style={[styles.scrim, { backgroundColor: p.scrim }]} onPress={onClose}>
         <View style={[styles.sheet, { backgroundColor: p.sheet, borderColor: p.border }, glassShadow(p, true)]}>
-          <AppText weight="medium" style={{ color: p.muted, fontSize: 14, padding: 18, paddingBottom: 6 }}>
+          <AppText weight="medium" style={{ color: p.muted, fontSize: 12.5, padding: 16, paddingBottom: 4 }}>
             {title}
           </AppText>
           {options.map((o, i) => (
@@ -470,10 +490,10 @@ export function OptionSheet<K extends string>({
                 android_ripple={{ color: p.accentSoft }}
                 style={styles.option}
               >
-                <AppText weight={selected === o.key ? 'medium' : 'regular'} style={{ color: p.text, fontSize: 17 }}>
+                <AppText weight={selected === o.key ? 'medium' : 'regular'} style={{ color: p.text, fontSize: 15 }}>
                   {o.label}
                 </AppText>
-                {selected === o.key ? <Icon name="check" size={22} color={p.accent} /> : null}
+                {selected === o.key ? <Icon name="check" size={20} color={p.accent} /> : null}
               </Pressable>
             </View>
           ))}
@@ -506,7 +526,7 @@ export function OutlineButton({
         { borderColor: p.btnBorder, backgroundColor: pressed ? p.accentSoft : p.btnFill },
       ]}
     >
-      <AppText weight="medium" style={{ color: p.text, fontSize: 15 }}>
+      <AppText weight="medium" style={{ color: p.text, fontSize: 13.5 }}>
         {label}
       </AppText>
     </Pressable>
@@ -515,31 +535,31 @@ export function OutlineButton({
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
-  card: { borderWidth: 1, borderRadius: 26 },
+  card: { borderWidth: 1, borderRadius: 22 },
   outlineBtn: {
-    minHeight: 44,
-    paddingHorizontal: 16,
-    borderRadius: 14,
+    minHeight: 38,
+    paddingHorizontal: 14,
+    borderRadius: 12,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   chip: {
-    minHeight: 40,
-    paddingHorizontal: 18,
-    borderRadius: 20,
+    minHeight: 34,
+    paddingHorizontal: 15,
+    borderRadius: 17,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pill: { paddingHorizontal: 12, minHeight: 30, borderRadius: 15, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 18 },
-  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 28, marginBottom: 14 },
+  pill: { paddingHorizontal: 10, minHeight: 26, borderRadius: 13, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 14 },
+  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 22, marginBottom: 10 },
   actionRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 12 },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  logo: { width: 42, height: 43, borderRadius: 12 },
-  scrim: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
-  sheet: { width: '100%', maxWidth: 360, borderRadius: 24, borderWidth: 1, overflow: 'hidden', paddingBottom: 6 },
-  option: { minHeight: 58, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 8 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  logo: { width: 36, height: 37, borderRadius: 10 },
+  scrim: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 36 },
+  sheet: { width: '100%', maxWidth: 320, borderRadius: 22, borderWidth: 1, overflow: 'hidden', paddingBottom: 6 },
+  option: { minHeight: 50, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
 });

@@ -95,15 +95,15 @@ export function FeedbackScreen({ onBack, appVersion }: { onBack: () => void; app
           accessibilityLabel={t('settings.back')}
           style={styles.back}
         >
-          <Icon name="chevron_left" size={26} color={p.accent} />
-          <AppText weight="medium" style={{ color: p.accent, fontSize: 17 }}>
+          <Icon name="chevron_left" size={22} color={p.accent} />
+          <AppText weight="medium" style={{ color: p.accent, fontSize: 15 }}>
             {t('settings.back')}
           </AppText>
         </Pressable>
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <AppText weight="bold" accessibilityRole="header" style={{ color: p.text, fontSize: 32 }}>
+        <AppText weight="bold" accessibilityRole="header" style={{ color: p.text, fontSize: 26 }}>
           {t('feedback.title')}
         </AppText>
 
@@ -115,27 +115,27 @@ export function FeedbackScreen({ onBack, appVersion }: { onBack: () => void; app
                 { backgroundColor: p.accentSoft, transform: [{ scale: done }], opacity: done },
               ]}
             >
-              <Icon name="check" size={44} color={p.accent} />
+              <Icon name="check" size={36} color={p.accent} />
             </Animated.View>
-            <AppText weight="medium" style={{ color: p.text, fontSize: 24, marginTop: 22 }}>
+            <AppText weight="medium" style={{ color: p.text, fontSize: 19, marginTop: 18 }}>
               {t('feedback.thanks')}
             </AppText>
-            <AppText style={{ color: p.muted, fontSize: 16, textAlign: 'center', marginTop: 10, lineHeight: 24 }}>
+            <AppText style={{ color: p.muted, fontSize: 13.5, textAlign: 'center', marginTop: 8, lineHeight: 20 }}>
               {t('feedback.thanksSub')}
             </AppText>
             <Pressable
               onPress={again}
               accessibilityRole="button"
-              style={[styles.sendBtn, { backgroundColor: p.btnFill, borderColor: p.btnBorder, borderWidth: 1.5, marginTop: 28, alignSelf: 'stretch' }]}
+              style={[styles.sendBtn, { backgroundColor: p.btnFill, borderColor: p.btnBorder, borderWidth: 1.5, marginTop: 22, alignSelf: 'stretch' }]}
             >
-              <AppText weight="medium" style={{ color: p.text, fontSize: 17 }}>
+              <AppText weight="medium" style={{ color: p.text, fontSize: 15 }}>
                 {t('feedback.again')}
               </AppText>
             </Pressable>
           </View>
         ) : (
           <>
-            <AppText style={{ color: p.muted, fontSize: 16, marginTop: 8, lineHeight: 24 }}>{t('feedback.hint')}</AppText>
+            <AppText style={{ color: p.muted, fontSize: 13.5, marginTop: 6, lineHeight: 20 }}>{t('feedback.hint')}</AppText>
 
             <TextInput
               value={text}
@@ -158,9 +158,9 @@ export function FeedbackScreen({ onBack, appVersion }: { onBack: () => void; app
               ]}
             />
             {error ? (
-              <AppText style={{ color: p.danger, fontSize: 14, marginTop: 8 }}>{error}</AppText>
+              <AppText style={{ color: p.danger, fontSize: 12, marginTop: 6 }}>{error}</AppText>
             ) : (
-              <AppText style={{ color: p.muted, fontSize: 13, marginTop: 8, textAlign: 'right' }}>{text.length}/2000</AppText>
+              <AppText style={{ color: p.muted, fontSize: 11, marginTop: 6, textAlign: 'right' }}>{text.length}/2000</AppText>
             )}
 
             <Pressable
@@ -172,8 +172,8 @@ export function FeedbackScreen({ onBack, appVersion }: { onBack: () => void; app
               style={({ pressed }) => [styles.sendBtn, { backgroundColor: p.accent, opacity: pressed ? 0.85 : 1 }]}
             >
               <Animated.View style={[styles.sendInner, { opacity: label }]}>
-                <Icon name="send" size={22} color={p.onAccent} />
-                <AppText weight="medium" style={{ color: p.onAccent, fontSize: 17 }}>
+                <Icon name="send" size={20} color={p.onAccent} />
+                <AppText weight="medium" style={{ color: p.onAccent, fontSize: 15 }}>
                   {t('feedback.send')}
                 </AppText>
               </Animated.View>
@@ -193,7 +193,7 @@ export function FeedbackScreen({ onBack, appVersion }: { onBack: () => void; app
                   },
                 ]}
               >
-                <Icon name="send" size={26} color={p.onAccent} />
+                <Icon name="send" size={22} color={p.onAccent} />
               </Animated.View>
             </Pressable>
           </>
@@ -206,12 +206,12 @@ export function FeedbackScreen({ onBack, appVersion }: { onBack: () => void; app
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   topBar: { paddingHorizontal: 16, paddingTop: 12, minHeight: 56, justifyContent: 'center' },
-  back: { minWidth: 96, minHeight: 44, flexDirection: 'row', alignItems: 'center' },
-  scroll: { paddingHorizontal: 24, paddingTop: 20, paddingBottom: 40 },
-  input: { minHeight: 200, borderWidth: 1.5, borderRadius: 20, padding: 16, fontSize: 16, lineHeight: 24, marginTop: 22 },
-  sendBtn: { minHeight: 58, borderRadius: 20, alignItems: 'center', justifyContent: 'center', marginTop: 18, overflow: 'visible' },
+  back: { minWidth: 88, minHeight: 40, flexDirection: 'row', alignItems: 'center' },
+  scroll: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 32 },
+  input: { minHeight: 170, borderWidth: 1.5, borderRadius: 16, padding: 14, fontSize: 14, lineHeight: 20, marginTop: 16 },
+  sendBtn: { minHeight: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginTop: 18, overflow: 'visible' },
   sendInner: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   flyLayer: { alignItems: 'center', justifyContent: 'center' },
-  sent: { alignItems: 'center', marginTop: 56 },
-  checkCircle: { width: 96, height: 96, borderRadius: 48, alignItems: 'center', justifyContent: 'center' },
+  sent: { alignItems: 'center', marginTop: 40 },
+  checkCircle: { width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center' },
 });

@@ -343,20 +343,20 @@ function Root() {
         >
           <View style={[styles.scrim, { backgroundColor: p.scrim }]}>
             <View style={[styles.dialog, { backgroundColor: p.sheet, borderColor: p.border }]}>
-              <AppText weight="medium" style={{ color: p.text, fontSize: 20 }}>
+              <AppText weight="medium" style={{ color: p.text, fontSize: 17 }}>
                 {t('link.title')}
               </AppText>
-              <AppText numberOfLines={4} style={{ color: p.accent, fontSize: 15, marginTop: 12 }}>
+              <AppText numberOfLines={4} style={{ color: p.accent, fontSize: 13, marginTop: 10 }}>
                 {linkPrompt}
               </AppText>
-              <AppText style={{ color: p.muted, fontSize: 14, lineHeight: 21, marginTop: 12 }}>{t('link.warn')}</AppText>
+              <AppText style={{ color: p.muted, fontSize: 12.5, lineHeight: 18, marginTop: 10 }}>{t('link.warn')}</AppText>
               <View style={styles.dialogRow}>
                 <Pressable
                   onPress={() => setLinkPrompt(null)}
                   accessibilityRole="button"
                   style={[styles.dialogBtn, { borderColor: p.btnBorder, backgroundColor: p.btnFill }]}
                 >
-                  <AppText weight="medium" style={{ color: p.text, fontSize: 16 }}>
+                  <AppText weight="medium" style={{ color: p.text, fontSize: 14 }}>
                     {t('link.ignore')}
                   </AppText>
                 </Pressable>
@@ -371,7 +371,7 @@ function Root() {
                   accessibilityRole="button"
                   style={[styles.dialogBtn, { borderColor: p.accent, backgroundColor: p.accent }]}
                 >
-                  <AppText weight="medium" style={{ color: p.onAccent, fontSize: 16 }}>
+                  <AppText weight="medium" style={{ color: p.onAccent, fontSize: 14 }}>
                     {t('link.open')}
                   </AppText>
                 </Pressable>
@@ -389,7 +389,7 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   flex: { flex: 1 },
   scrim: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28 },
-  dialog: { width: '100%', maxWidth: 380, borderRadius: 24, borderWidth: 1, padding: 22 },
-  dialogRow: { flexDirection: 'row', gap: 12, marginTop: 22 },
-  dialogBtn: { flex: 1, minHeight: 48, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  dialog: { width: '100%', maxWidth: 340, borderRadius: 22, borderWidth: 1, padding: 18 },
+  dialogRow: { flexDirection: 'row', gap: 10, marginTop: 18 },
+  dialogBtn: { flex: 1, minHeight: 42, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
 });

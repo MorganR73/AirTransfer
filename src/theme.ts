@@ -22,6 +22,7 @@ export type Palette = {
   nav: string;
   navBorder: string;
   navActive: string;
+  navSheen: string;
   danger: string;
   dangerSoft: string;
   ok: string;
@@ -65,9 +66,10 @@ export const LIGHT: Palette = {
   segBg: 'rgba(255,255,255,0.6)',
   segActive: '#1E8DFF',
   segActiveBorder: 'rgba(255,255,255,0)',
-  nav: 'rgba(255,255,255,0.78)',
+  nav: 'rgba(255,255,255,0.50)',
   navBorder: 'rgba(255,255,255,0.95)',
-  navActive: 'rgba(24,173,252,0.22)',
+  navActive: 'rgba(255,255,255,0.65)',
+  navSheen: 'rgba(255,255,255,0.35)',
   danger: '#F2366B',
   dangerSoft: 'rgba(242,54,107,0.10)',
   ok: '#0FB88A',
@@ -110,9 +112,10 @@ export const DARK: Palette = {
   segBg: 'rgba(12,30,54,0.7)',
   segActive: '#1E9BFF',
   segActiveBorder: 'rgba(255,255,255,0)',
-  nav: 'rgba(8,26,50,0.88)',
-  navBorder: 'rgba(60,160,255,0.55)',
-  navActive: 'rgba(31,200,245,0.18)',
+  nav: 'rgba(12,30,58,0.42)',
+  navBorder: 'rgba(110,200,255,0.55)',
+  navActive: 'rgba(31,200,245,0.10)',
+  navSheen: 'rgba(255,255,255,0.05)',
   danger: '#FF3B6B',
   dangerSoft: 'rgba(255,59,107,0.14)',
   ok: '#1DE9B6',

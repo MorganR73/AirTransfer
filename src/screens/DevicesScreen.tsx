@@ -35,6 +35,11 @@ export function DevicesScreen({
   const { p, t, lang } = useApp();
   const on = status.running;
   const color = on ? p.ok : p.danger;
+  // Cahaya di sekeliling kata status (hanya mode gelap).
+  const glow =
+    p.mode === 'dark'
+      ? { textShadowColor: color, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 10 }
+      : null;
 
   const help = () => Alert.alert(t('devices.helpTitle'), t('devices.helpBody'), [{ text: t('devices.helpOk') }]);
 
@@ -57,27 +62,33 @@ export function DevicesScreen({
       {/* Perangkat ini */}
       <Card style={styles.hero}>
         <View style={styles.heroTop}>
-          <GestureFrame size={84} color={p.accent}>
-            <Icon name="devices" size={44} color={p.accent} />
+          <GestureFrame size={72} color={p.accent}>
+            <Icon name="devices" size={34} color={p.accent} />
           </GestureFrame>
           <View style={[styles.vline, { backgroundColor: p.divider }]} />
           <View style={styles.flex}>
-            <AppText weight="medium" style={{ color: p.text, fontSize: 19 }}>
+            <AppText weight="medium" style={{ color: p.text, fontSize: 16 }}>
               {t('devices.thisDevice')}
             </AppText>
             <View style={styles.statusRow}>
-              <AppText weight="bold" style={{ color, fontSize: 32, letterSpacing: 0.3 }}>
+              <AppText
+                weight="bold"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
+                style={[{ color, fontSize: 21, letterSpacing: 0.3, flexShrink: 1 }, glow]}
+              >
                 {on ? t('devices.visible') : t('devices.hidden')}
               </AppText>
               <View style={[styles.dot, { backgroundColor: color }]} />
             </View>
-            <AppText style={{ color: p.muted, fontSize: 14.5, lineHeight: 21, marginTop: 4 }}>
+            <AppText style={{ color: p.muted, fontSize: 12, lineHeight: 17, marginTop: 3 }}>
               {on ? t('devices.visibleSub') : t('devices.hiddenSub')}
             </AppText>
           </View>
         </View>
         {status.deviceName ? (
-          <AppText numberOfLines={1} style={{ color: p.muted, fontSize: 14, textAlign: 'center' }}>
+          <AppText numberOfLines={1} style={{ color: p.muted, fontSize: 12, textAlign: 'center' }}>
             {status.deviceName}
           </AppText>
         ) : null}
@@ -92,8 +103,8 @@ export function DevicesScreen({
             { borderColor: p.btnBorderOn, backgroundColor: pressed ? p.accentSoft : p.btnFill, opacity: busy ? 0.7 : 1 },
           ]}
         >
-          <Icon name="power" size={24} color={p.accent} />
-          <AppText weight="medium" style={{ color: p.text, fontSize: 18 }}>
+          <Icon name="power" size={20} color={p.accent} />
+          <AppText weight="medium" style={{ color: p.text, fontSize: 15 }}>
             {on ? t('devices.turnOff') : t('devices.turnOn')}
           </AppText>
         </Pressable>
@@ -103,18 +114,18 @@ export function DevicesScreen({
       <SectionHeader title={t('devices.connected')} action={t('devices.count', { n: status.peers.length })} />
       {status.peers.length === 0 ? (
         <Card style={styles.pad}>
-          <AppText style={{ color: p.muted, fontSize: 15, lineHeight: 22 }}>{t('devices.none')}</AppText>
+          <AppText style={{ color: p.muted, fontSize: 13, lineHeight: 19 }}>{t('devices.none')}</AppText>
         </Card>
       ) : (
         <View style={styles.list}>
           {status.peers.map((name, i) => (
             <Card key={name + i} style={styles.peer}>
-              <IconTile icon="devices" color={p.accent} size={50} />
+              <IconTile icon="devices" color={p.accent} size={42} />
               <View style={styles.flex}>
-                <AppText weight="medium" numberOfLines={1} style={{ color: p.text, fontSize: 17 }}>
+                <AppText weight="medium" numberOfLines={1} style={{ color: p.text, fontSize: 15 }}>
                   {name}
                 </AppText>
-                <AppText numberOfLines={1} style={{ color: p.muted, fontSize: 14, marginTop: 3 }}>
+                <AppText numberOfLines={1} style={{ color: p.muted, fontSize: 12, marginTop: 2 }}>
                   {status.xferActive && status.xferName
                     ? status.xferName + (status.xferTotal > 0 ? ' · ' + formatSize(status.xferTotal, lang) : '')
                     : t('devices.visibleSub')}
@@ -135,7 +146,7 @@ export function DevicesScreen({
             <View key={r.id}>
               {i > 0 ? <View style={[styles.hline, { backgroundColor: p.divider }]} /> : null}
               <View style={styles.radioRow}>
-                <AppText weight="medium" style={{ color: p.text, fontSize: 17 }}>
+                <AppText weight="medium" style={{ color: p.text, fontSize: 15 }}>
                   {t(r.label)}
                 </AppText>
                 <Pill
@@ -150,8 +161,8 @@ export function DevicesScreen({
       </Card>
 
       <Card style={styles.tip}>
-        <Icon name="bulb" size={26} color={p.accent} />
-        <AppText style={[styles.flex, { color: p.muted, fontSize: 14.5, lineHeight: 21 }]}>{t('devices.tip')}</AppText>
+        <Icon name="bulb" size={22} color={p.accent} />
+        <AppText style={[styles.flex, { color: p.muted, fontSize: 12.5, lineHeight: 18 }]}>{t('devices.tip')}</AppText>
       </Card>
     </ScrollView>
   );
@@ -159,17 +170,17 @@ export function DevicesScreen({
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
-  scroll: { paddingHorizontal: 20, paddingBottom: 24 },
-  hero: { marginTop: 20, padding: 18, gap: 14 },
-  heroTop: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  scroll: { paddingHorizontal: 16, paddingBottom: 20 },
+  hero: { marginTop: 14, padding: 14, gap: 12 },
+  heroTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   vline: { width: StyleSheet.hairlineWidth * 2, alignSelf: 'stretch' },
-  hline: { height: StyleSheet.hairlineWidth * 2, marginHorizontal: 18 },
-  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 2 },
-  dot: { width: 12, height: 12, borderRadius: 6 },
-  action: { minHeight: 58, borderRadius: 29, borderWidth: 1.5, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 },
-  list: { gap: 12 },
-  pad: { padding: 18 },
-  peer: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14 },
-  radioRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 16, paddingHorizontal: 18 },
-  tip: { marginTop: 18, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16 },
+  hline: { height: StyleSheet.hairlineWidth * 2, marginHorizontal: 16 },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 1 },
+  dot: { width: 9, height: 9, borderRadius: 5 },
+  action: { minHeight: 44, borderRadius: 22, borderWidth: 1.5, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+  list: { gap: 10 },
+  pad: { padding: 16 },
+  peer: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12 },
+  radioRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12, paddingHorizontal: 16 },
+  tip: { marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
 });

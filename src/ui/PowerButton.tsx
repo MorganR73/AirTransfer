@@ -63,15 +63,15 @@ export function PowerButton({
         accessibilityState={{ busy, checked: on }}
       >
         <Animated.View style={[styles.btn, glassShadow(p), { borderColor, backgroundColor, opacity: busy ? 0.7 : 1 }]}>
-          <Animated.View style={{ transform: [{ scale: pop }], width: 30, height: 30 }}>
+          <Animated.View style={{ transform: [{ scale: pop }], width: 24, height: 24 }}>
             <Animated.View style={[StyleSheet.absoluteFill, { opacity: iconOff }]}>
-              <Icon name="power" size={30} color={p.danger} />
+              <Icon name="power" size={24} color={p.danger} />
             </Animated.View>
             <Animated.View style={[StyleSheet.absoluteFill, { opacity: iconOn }]}>
-              <Icon name="power" size={30} color={p.ok} />
+              <Icon name="power" size={24} color={p.ok} />
             </Animated.View>
           </Animated.View>
-          <AppText weight="medium" style={{ color: p.text, fontSize: 22 }}>
+          <AppText weight="medium" style={{ color: p.text, fontSize: 16 }}>
             {label}
           </AppText>
         </Animated.View>
@@ -82,13 +82,13 @@ export function PowerButton({
 
 const styles = StyleSheet.create({
   btn: {
-    minHeight: 66,
-    borderRadius: 33,
+    minHeight: 46,
+    borderRadius: 23,
     borderWidth: 1.5,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 14,
-    paddingHorizontal: 20,
+    gap: 10,
+    paddingHorizontal: 16,
   },
 });
