@@ -106,21 +106,8 @@ export function Icon({ name, size = 24, color }: { name: IconName; size?: number
 // ---------------------------------------------------------------- kartu kaca
 
 /** Cahaya lembut di sekeliling kartu: kebiruan di mode gelap, bayangan halus di mode terang. */
-export function glassShadow(p: Palette, strong = false): ViewStyle {
-  if (p.mode === 'dark') {
-    return {
-      boxShadow: [
-        { offsetX: 0, offsetY: 0, blurRadius: strong ? 24 : 16, spreadDistance: 0, color: 'rgba(30,140,255,0.32)' },
-        { offsetX: 0, offsetY: 1, blurRadius: 8, spreadDistance: 0, color: 'rgba(140,210,255,0.16)', inset: true },
-      ],
-    };
-  }
-  return {
-    boxShadow: [
-      { offsetX: 0, offsetY: 5, blurRadius: strong ? 24 : 18, spreadDistance: 0, color: 'rgba(60,120,210,0.20)' },
-      { offsetX: 0, offsetY: 1, blurRadius: 6, spreadDistance: 0, color: 'rgba(255,255,255,0.9)', inset: true },
-    ],
-  };
+export function glassShadow(_p: Palette, _strong = false): ViewStyle {
+  return {};
 }
 
 export function Card({
@@ -440,19 +427,8 @@ export function SectionHeader({
   );
 }
 
-export function AppHeader({ onSettings }: { onSettings: () => void }) {
-  const { p, t } = useApp();
-  return (
-    <View style={styles.header}>
-      <View style={styles.brand}>
-        <Image source={require('../assets/logo.png')} style={styles.logo} />
-        <AppText weight="medium" style={{ color: p.text, fontSize: 19, letterSpacing: 0.2 }}>
-          AirTransfer
-        </AppText>
-      </View>
-      <RoundButton icon="settings" onPress={onSettings} label={t('nav.settings')} />
-    </View>
-  );
+export function AppHeader(_props: { onSettings: () => void }) {
+  return <View style={{ height: 12 }} />;
 }
 
 // ---------------------------------------------------------------- lembar pilihan (bahasa, tema, urutan)

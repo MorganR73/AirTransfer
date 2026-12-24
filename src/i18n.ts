@@ -1,7 +1,7 @@
 export type Lang = 'id' | 'en';
 
 const id = {
-  'nav.home': 'Home',
+  'nav.home': 'Beranda',
   'nav.history': 'Riwayat',
 
   'home.title': 'Beranda',
@@ -90,10 +90,10 @@ const id = {
   'common.delete': 'Hapus',
   'common.ok': 'OK',
   // ---- desain baru (5 tab)
-  'nav.devices': 'Devices',
-  'nav.files': 'Files',
-  'nav.transfers': 'Transfers',
-  'nav.settings': 'Settings',
+  'nav.devices': 'Perangkat',
+  'nav.files': 'File',
+  'nav.transfers': 'Transfer',
+  'nav.settings': 'Pengaturan',
 
   'home.gesture': 'Gesture Transfer',
   'home.statusOn': 'ACTIVE',

@@ -91,7 +91,7 @@ export function TransfersScreen({
         sub={t('transfers.sub')}
         right={
           history.length > 0 ? (
-            <RoundButton icon="trash" onPress={confirmClear} label={t('transfers.clearTitle')} color={p.accent} />
+            <RoundButton icon="trash" onPress={confirmClear} label={t('transfers.clearTitle')} color={p.danger} />
           ) : undefined
         }
       />

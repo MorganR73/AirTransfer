@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import type { HistoryItem, Status } from '../native';
-import { AppHeader, AppText, Card, GestureFrame, Icon, IconTile, OutlineButton, SectionHeader, useApp } from '../ui/kit';
+import { AppText, Card, GestureFrame, Icon, IconTile, OutlineButton, SectionHeader, useApp } from '../ui/kit';
 import { PowerButton } from '../ui/PowerButton';
 import { LiveRow, TransferRow } from '../ui/Rows';
 import { formatSizeOrZero, formatSpeed } from '../format';
@@ -67,7 +67,7 @@ export function HomeScreen({
 
   return (
     <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-      <AppHeader onSettings={onSettings} />
+      <View style={{ height: 12 }} />
 
       {/* Kartu Gesture Transfer */}
       <Card style={styles.hero}>
