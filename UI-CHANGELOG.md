@@ -14,3 +14,11 @@ Native transfer, Nearby Connections, gesture recognition, permissions, persisten
 
 ## Verification
 The project dependencies were not installed in this environment, so an Android build and runtime verification could not be performed here. Run `npm install` and `npm run android` in the project directory to verify on-device.
+
+
+## Floating AirTransfer bubble
+- Replaced the circular `AT` text bubble with a rounded-square AirTransfer symbol.
+- The symbol uses a minimal device-frame and upward transfer-arrow motif inspired by AirPlay.
+- Updated the inactive/active bubble colors to the blue/cyan palette.
+- Preserved the bubble tap, drag, active-state, pending-link border, and overlay behavior.
+- The cancel control and all transfer/pairing logic were left unchanged.

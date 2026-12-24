@@ -142,7 +142,7 @@ export function SettingsScreen({
         </Card>
 
         <View style={styles.brand}>
-          <Image source={require('../assets/logo.png')} style={styles.brandLogo} />
+          <Image source={require('../assets/logo_hd.png')} style={styles.brandLogo} />
           <AppText weight="medium" style={{ color: p.text, fontSize: 18, marginTop: 10 }}>
             AirTransfer
           </AppText>
@@ -187,7 +187,7 @@ export function SettingsScreen({
             onPress={() => undefined}
             style={[styles.about, { backgroundColor: p.sheet, borderColor: p.border }, glassShadow(p, true)]}
           >
-            <Image source={require('../assets/logo.png')} style={styles.aboutLogo} />
+            <Image source={require('../assets/logo_hd.png')} style={styles.aboutLogo} />
             <AppText weight="bold" style={{ color: p.text, fontSize: 20, marginTop: 12 }}>
               AirTransfer
             </AppText>
