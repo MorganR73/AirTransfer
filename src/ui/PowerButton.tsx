@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
-import { AppText, Icon, glassShadow, useApp } from './kit';
+import { Animated, Easing, Pressable, StyleSheet } from 'react-native';
+import { AppText, Icon, useApp } from './kit';
 
 /**
  * Tombol On/Off berbentuk pil:
@@ -41,8 +41,7 @@ export function PowerButton({
     Animated.spring(pop, { toValue: 1, friction: 4, tension: 160, useNativeDriver: true }).start();
   }, [on, mix, pop]);
 
-  const borderColor = mix.interpolate({ inputRange: [0, 1], outputRange: [p.danger, p.ok] });
-  const backgroundColor = mix.interpolate({ inputRange: [0, 1], outputRange: [p.dangerSoft, p.okSoft] });
+  const backgroundColor = mix.interpolate({ inputRange: [0, 1], outputRange: [p.danger, p.ok] });
   const iconOn = mix;
   const iconOff = mix.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
 
@@ -62,16 +61,16 @@ export function PowerButton({
         accessibilityLabel={label}
         accessibilityState={{ busy, checked: on }}
       >
-        <Animated.View style={[styles.btn, glassShadow(p), { borderColor, backgroundColor, opacity: busy ? 0.7 : 1 }]}>
+        <Animated.View style={[styles.btn, { backgroundColor, opacity: busy ? 0.65 : 1 }]}>
           <Animated.View style={{ transform: [{ scale: pop }], width: 24, height: 24 }}>
             <Animated.View style={[StyleSheet.absoluteFill, { opacity: iconOff }]}>
-              <Icon name="power" size={24} color={p.danger} />
+              <Icon name="power" size={24} color="#FFFFFF" />
             </Animated.View>
             <Animated.View style={[StyleSheet.absoluteFill, { opacity: iconOn }]}>
-              <Icon name="power" size={24} color={p.ok} />
+              <Icon name="power" size={24} color="#FFFFFF" />
             </Animated.View>
           </Animated.View>
-          <AppText weight="medium" style={{ color: p.text, fontSize: 16 }}>
+          <AppText weight="bold" style={{ color: '#FFFFFF', fontSize: 15.5, letterSpacing: 0.2 }}>
             {label}
           </AppText>
         </Animated.View>
@@ -82,9 +81,9 @@ export function PowerButton({
 
 const styles = StyleSheet.create({
   btn: {
-    minHeight: 46,
-    borderRadius: 23,
-    borderWidth: 1.5,
+    minHeight: 50,
+    borderRadius: 14,
+    borderWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

@@ -17,13 +17,13 @@ export function TabBar({ tab, onChange }: { tab: Tab; onChange: (t: Tab) => void
   const { p, t } = useApp();
   const insets = useSafeAreaInsets();
   return (
-    <View style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, 8) }]}>
-      <View style={[styles.bar, { backgroundColor: p.nav, borderColor: p.navBorder }]}>
+    <View style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, 6), backgroundColor: p.bg, borderTopColor: p.divider }]}>
+      <View style={[styles.bar, { backgroundColor: p.bg }]}>
         {TABS.map(item => {
           const active = tab === item.id;
           const color = active ? p.accent : p.muted;
           return (
-            <Pressable key={item.id} onPress={() => onChange(item.id)} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={t(item.label)} style={[styles.tab, active && { backgroundColor: p.navActive }]}>
+            <Pressable key={item.id} onPress={() => onChange(item.id)} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={t(item.label)} style={[styles.tab, active && { backgroundColor: p.navActive, borderTopColor: p.accent, borderTopWidth: 2 }]}>
               <Icon name={active ? item.iconActive : item.icon} size={21} color={color} />
               <AppText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} weight={active ? 'medium' : 'regular'} style={{ color, fontSize: 10.5, marginTop: 3, textAlign: 'center' }}>{t(item.label)}</AppText>
             </Pressable>
@@ -35,7 +35,7 @@ export function TabBar({ tab, onChange }: { tab: Tab; onChange: (t: Tab) => void
 }
 
 const styles = StyleSheet.create({
-  wrap: { paddingHorizontal: 16, paddingTop: 8 },
-  bar: { flexDirection: 'row', borderRadius: 16, borderWidth: 1, padding: 5, gap: 3 },
-  tab: { flex: 1, minWidth: 0, minHeight: 54, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 1 },
+  wrap: { paddingHorizontal: 10, paddingTop: 7, borderTopWidth: StyleSheet.hairlineWidth },
+  bar: { flexDirection: 'row', paddingHorizontal: 2, gap: 2 },
+  tab: { flex: 1, minWidth: 0, minHeight: 57, borderRadius: 10, borderTopWidth: 2, borderTopColor: 'transparent', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 1 },
 });
