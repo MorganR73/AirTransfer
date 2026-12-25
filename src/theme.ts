@@ -3,8 +3,8 @@ export type Mode = 'light' | 'dark';
 export type Palette = {
   mode: Mode;
   bg: string;
-  card: string;       // kaca (semi-transparan) untuk kartu
-  sheet: string;      // solid, untuk dialog dan lembar pilihan
+  card: string;
+  sheet: string;
   border: string;
   divider: string;
   text: string;
@@ -15,7 +15,7 @@ export type Palette = {
   btnFill: string;
   btnBorder: string;
   btnBorderOn: string;
-  glow: string;       // warna cahaya di tepi kartu
+  glow: string;
   segBg: string;
   segActive: string;
   segActiveBorder: string;
@@ -28,13 +28,14 @@ export type Palette = {
   ok: string;
   okSoft: string;
   scrim: string;
-  tile: string;       // ubin ikon
+  tile: string;
   tileBorder: string;
   chipFill: string;
   chipBorder: string;
   chipActive: string;
   onChipActive: string;
-  // warna jenis berkas
+
+  // Warna jenis berkas
   tPdf: string;
   tSheet: string;
   tChart: string;
@@ -95,38 +96,62 @@ export const LIGHT: Palette = {
 
 export const DARK: Palette = {
   mode: 'dark',
-  bg: '#080F1D',
-  card: '#111D30',
-  sheet: '#182438',
-  border: '#22334A',
-  divider: 'rgba(110,170,230,0.16)',
-  text: '#F3F8FF',
-  muted: '#8FA9C4',
+
+  // Background
+  bg: '#08090C',
+  card: '#111318',
+  sheet: '#15181F',
+
+  // Border and divider
+  border: '#292D36',
+  divider: 'rgba(190,205,225,0.10)',
+
+  // Text
+  text: '#F5F7FA',
+  muted: '#9299A5',
+
+  // Accent
   accent: '#20BDEB',
-  accentSoft: 'rgba(31,200,245,0.14)',
+  accentSoft: 'rgba(32,189,235,0.14)',
   onAccent: '#021018',
-  btnFill: '#1D2A3D',
-  btnBorder: 'rgba(100,160,220,0.38)',
-  btnBorderOn: '#1FC8F5',
+
+  // Buttons
+  btnFill: '#1A1D24',
+  btnBorder: 'rgba(150,165,185,0.24)',
+  btnBorderOn: '#20BDEB',
+
   glow: 'transparent',
-  segBg: '#1B293B',
-  segActive: '#1E9BFF',
+
+  // Segmented control
+  segBg: '#171A21',
+  segActive: '#087FA8',
   segActiveBorder: 'rgba(255,255,255,0)',
-  nav: '#151F30',
-  navBorder: '#26364B',
-  navActive: '#12364A',
+
+  // Navigation Dock
+  nav: '#15171D',
+  navBorder: '#292D36',
+  navActive: '#252B34',
   navSheen: 'transparent',
-  danger: '#FF3B6B',
-  dangerSoft: 'rgba(255,59,107,0.14)',
-  ok: '#1DE9B6',
-  okSoft: 'rgba(29,233,182,0.14)',
-  scrim: 'rgba(0,6,14,0.7)',
-  tile: '#1B344A',
-  tileBorder: '#29445D',
-  chipFill: '#182438',
-  chipBorder: '#30435A',
-  chipActive: '#1E9BFF',
+
+  // Status
+  danger: '#FF496F',
+  dangerSoft: 'rgba(255,73,111,0.14)',
+  ok: '#25D6A0',
+  okSoft: 'rgba(37,214,160,0.14)',
+
+  scrim: 'rgba(0,0,0,0.76)',
+
+  // Tiles
+  tile: '#191E27',
+  tileBorder: '#2A303B',
+
+  // Chips
+  chipFill: '#15181F',
+  chipBorder: '#303641',
+  chipActive: '#087FA8',
   onChipActive: '#FFFFFF',
+
+  // File type colors
   tPdf: '#FF6B86',
   tSheet: '#2BC48A',
   tChart: '#EBB360',
@@ -134,9 +159,12 @@ export const DARK: Palette = {
   tImage: '#2BC4A8',
   tVideo: '#AD97E2',
   tAudio: '#FF7FB5',
-  tLink: '#1FC8F5',
+  tLink: '#20BDEB',
   tApk: '#FF9A3D',
   tZip: '#3FB6FF',
 };
 
-export const PALETTES: Record<Mode, Palette> = { light: LIGHT, dark: DARK };
+export const PALETTES: Record<Mode, Palette> = {
+  light: LIGHT,
+  dark: DARK,
+};
