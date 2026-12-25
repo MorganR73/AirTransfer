@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Key } from '../i18n';
-import { Icon, IconName, useApp } from './kit';
+import { AppText, Icon, IconName, useApp } from './kit';
 
 export type Tab =
   | 'home'
@@ -59,6 +59,24 @@ export function TabBar({
   const { p, t } = useApp();
   const insets = useSafeAreaInsets();
 
+  const isDark = p.mode === 'dark';
+
+  const dockBackground = isDark
+    ? 'rgba(25, 29, 38, 0.82)'
+    : 'rgba(255, 255, 255, 0.78)';
+
+  const dockBorder = isDark
+    ? 'rgba(255, 255, 255, 0.13)'
+    : 'rgba(255, 255, 255, 0.85)';
+
+  const activeBackground = isDark
+    ? 'rgba(255, 255, 255, 0.13)'
+    : 'rgba(255, 255, 255, 0.92)';
+
+  const activeBorder = isDark
+    ? 'rgba(255, 255, 255, 0.12)'
+    : 'rgba(8, 127, 229, 0.12)';
+
   return (
     <View
       pointerEvents="box-none"
@@ -74,9 +92,9 @@ export function TabBar({
         style={[
           styles.dock,
           {
-            backgroundColor: p.nav,
-            borderColor: p.navBorder,
-            shadowColor: p.mode === 'dark' ? '#000000' : '#18304D',
+            backgroundColor: dockBackground,
+            borderColor: dockBorder,
+            shadowColor: isDark ? '#000000' : '#426080',
           },
         ]}
       >
@@ -96,27 +114,33 @@ export function TabBar({
               style={({ pressed }) => [
                 styles.tab,
                 active && {
-                  backgroundColor: p.navActive,
+                  backgroundColor: activeBackground,
+                  borderColor: activeBorder,
+                  borderWidth: 1,
                 },
                 pressed && styles.pressed,
               ]}
             >
               <Icon
                 name={active ? item.iconActive : item.icon}
-                size={23}
+                size={21}
                 color={color}
               />
 
-              {active && (
-                <View
-                  style={[
-                    styles.activeDot,
-                    {
-                      backgroundColor: p.accent,
-                    },
-                  ]}
-                />
-              )}
+              <AppText
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+                weight={active ? 'semibold' : 'regular'}
+                style={[
+                  styles.label,
+                  {
+                    color: active ? p.text : p.muted,
+                  },
+                ]}
+              >
+                {t(item.label)}
+              </AppText>
             </Pressable>
           );
         })}
@@ -128,51 +152,51 @@ export function TabBar({
 const styles = StyleSheet.create({
   wrap: {
     paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingTop: 9,
   },
 
   dock: {
-    minHeight: 66,
+    minHeight: 76,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingHorizontal: 7,
-    paddingVertical: 7,
-    borderRadius: 24,
+    justifyContent: 'space-between',
+    paddingHorizontal: 6,
+    paddingVertical: 6,
+    borderRadius: 40,
     borderWidth: 1,
 
     shadowOffset: {
       width: 0,
       height: 5,
     },
-    shadowOpacity: 0.14,
-    shadowRadius: 14,
+    shadowOpacity: 0.16,
+    shadowRadius: 16,
     elevation: 12,
   },
 
   tab: {
     flex: 1,
+    height: 62,
     minWidth: 0,
-    height: 50,
     marginHorizontal: 2,
-    borderRadius: 17,
+    borderRadius: 32,
+    borderColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 2,
   },
 
-  activeDot: {
-    position: 'absolute',
-    bottom: 2,
-    width: 4,
-    height: 4,
-    borderRadius: 2,
+  label: {
+    fontSize: 10.5,
+    marginTop: 4,
+    textAlign: 'center',
   },
 
   pressed: {
-    opacity: 0.72,
+    opacity: 0.75,
     transform: [
       {
-        scale: 0.94,
+        scale: 0.96,
       },
     ],
   },
