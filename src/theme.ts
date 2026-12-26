@@ -99,38 +99,38 @@ export const DARK: Palette = {
 
   // Background
   bg: '#08090C',
-  card: '#111318',
-  sheet: '#15181F',
+  card: 'rgba(25,28,35,0.78)',
+  sheet: '#17191F',
 
-  // Border and divider
-  border: '#292D36',
-  divider: 'rgba(190,205,225,0.10)',
+  // Border
+  border: 'rgba(210,225,245,0.12)',
+  divider: 'rgba(210,225,245,0.10)',
 
   // Text
   text: '#F5F7FA',
   muted: '#9299A5',
 
-  // Accent
+  // AirTransfer accent
   accent: '#20BDEB',
   accentSoft: 'rgba(32,189,235,0.14)',
   onAccent: '#021018',
 
   // Buttons
-  btnFill: '#1A1D24',
-  btnBorder: 'rgba(150,165,185,0.24)',
+  btnFill: 'rgba(35,40,49,0.78)',
+  btnBorder: 'rgba(190,210,235,0.18)',
   btnBorderOn: '#20BDEB',
 
   glow: 'transparent',
 
   // Segmented control
-  segBg: '#171A21',
+  segBg: 'rgba(30,34,42,0.85)',
   segActive: '#087FA8',
-  segActiveBorder: 'rgba(255,255,255,0)',
+  segActiveBorder: 'rgba(255,255,255,0.10)',
 
-  // Navigation Dock
-  nav: '#15171D',
-  navBorder: '#292D36',
-  navActive: '#252B34',
+  // Navigation
+  nav: 'rgba(18,20,26,0.72)',
+  navBorder: 'rgba(255,255,255,0.18)',
+  navActive: 'rgba(255,255,255,0.15)',
   navSheen: 'transparent',
 
   // Status
@@ -142,16 +142,16 @@ export const DARK: Palette = {
   scrim: 'rgba(0,0,0,0.76)',
 
   // Tiles
-  tile: '#191E27',
-  tileBorder: '#2A303B',
+  tile: 'rgba(35,40,49,0.78)',
+  tileBorder: 'rgba(190,210,235,0.14)',
 
   // Chips
-  chipFill: '#15181F',
-  chipBorder: '#303641',
+  chipFill: 'rgba(30,34,42,0.82)',
+  chipBorder: 'rgba(190,210,235,0.14)',
   chipActive: '#087FA8',
   onChipActive: '#FFFFFF',
 
-  // File type colors
+  // File types
   tPdf: '#FF6B86',
   tSheet: '#2BC48A',
   tChart: '#EBB360',

@@ -14,6 +14,7 @@ import type { Lang, TFn } from '../i18n';
 import { makeT } from '../i18n';
 import { LIGHT, Palette } from '../theme';
 import type { FileTone } from '../format';
+import { BlurView } from '@react-native-community/blur';
 
 // ---------------------------------------------------------------- konteks tema + bahasa
 
@@ -120,8 +121,31 @@ export function Card({
   glow?: boolean;
 }) {
   const { p } = useApp();
+  const isDark = p.mode === 'dark';
+
   return (
-    <View style={[styles.card, { backgroundColor: p.card, borderColor: p.border }, glow ? glassShadow(p) : null, style]}>
+    <View
+      style={[
+        styles.card,
+        {
+          backgroundColor: p.card,
+          borderColor: p.border,
+        },
+        glow ? glassShadow(p) : null,
+        style,
+      ]}
+    >
+      {isDark && (
+        <BlurView
+          style={StyleSheet.absoluteFill}
+          blurType="dark"
+          blurAmount={14}
+          blurRadius={10}
+          downsampleFactor={4}
+          overlayColor="rgba(17,19,24,0.48)"
+        />
+      )}
+
       {children}
     </View>
   );
@@ -511,7 +535,11 @@ export function OutlineButton({
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
-  card: { borderWidth: 1, borderRadius: 22 },
+  card: {
+  borderWidth: 1,
+  borderRadius: 22,
+  overflow: 'hidden',
+},
   outlineBtn: {
     minHeight: 38,
     paddingHorizontal: 14,
