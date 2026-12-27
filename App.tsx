@@ -23,7 +23,6 @@ import { AppText, Ctx } from './src/ui/kit';
 import { Background } from './src/ui/Background';
 import { Tab, TabBar } from './src/ui/TabBar';
 import { HomeScreen } from './src/screens/HomeScreen';
-import { DevicesScreen } from './src/screens/DevicesScreen';
 import { FilesScreen } from './src/screens/FilesScreen';
 import { TransfersScreen } from './src/screens/TransfersScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
@@ -296,13 +295,11 @@ function Root() {
                   onToggle={toggleService}
                   onSeeAll={() => go('transfers')}
                   onSettings={() => go('settings')}
-                  onDevices={() => go('devices')}
                   onOpenItem={openItem}
                   onRemoveItem={removeItem}
                   onClearPending={clearPending}
                 />
               )}
-              {route === 'devices' && <DevicesScreen status={status} busy={busy} onToggle={toggleService} />}
               {route === 'files' && <FilesScreen history={history} onOpenItem={openItem} onRemoveItem={removeItem} />}
               {route === 'transfers' && (
                 <TransfersScreen

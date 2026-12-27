@@ -1,3 +1,4 @@
+
 import React from 'react';
 import {
   Pressable,
@@ -17,7 +18,6 @@ import {
 
 export type Tab =
   | 'home'
-  | 'devices'
   | 'files'
   | 'transfers'
   | 'settings';
@@ -33,12 +33,6 @@ const TABS: {
     icon: 'home',
     iconActive: 'home_fill',
     label: 'nav.home',
-  },
-  {
-    id: 'devices',
-    icon: 'devices',
-    iconActive: 'devices_fill',
-    label: 'nav.devices',
   },
   {
     id: 'files',
@@ -70,7 +64,7 @@ export function TabBar({
   const { p, t } = useApp();
   const insets = useSafeAreaInsets();
 
-  // Light mode: pertahankan navbar sebelumnya.
+  // Light mode: tetap menggunakan desain sebelumnya.
   if (p.mode === 'light') {
     return (
       <View
@@ -175,15 +169,13 @@ export function TabBar({
             >
               <Icon
                 name={active ? item.iconActive : item.icon}
-                size={23}
+                size={24}
                 color={active ? '#FFFFFF' : '#AEB5C0'}
               />
 
               <AppText
                 numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.75}
-                weight={active ? 'medium' : 'regular'}
+                weight={active ? 'semibold' : 'medium'}
                 style={[
                   styles.dockLabel,
                   {
@@ -284,8 +276,8 @@ const styles = StyleSheet.create({
   },
 
   dockLabel: {
-    fontSize: 10.5,
-    marginTop: 4,
+    fontSize: 12,
+    marginTop: 5,
     textAlign: 'center',
   },
 
