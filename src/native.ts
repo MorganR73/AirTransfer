@@ -34,6 +34,7 @@ export type NativeSettings = {
   theme: 'system' | 'light' | 'dark';
   folderLabel: string;
   customFolder: boolean;
+  wifiLock: boolean;
   appVersion: string;
 };
 
@@ -64,7 +65,7 @@ type AirTransferNative = {
   clearPendingLink(): Promise<boolean>;
   clearPendingFiles(): Promise<boolean>;
   getSettings(): Promise<NativeSettings>;
-  setSetting(key: 'language' | 'theme', value: string): Promise<boolean>;
+  setSetting(key: 'language' | 'theme' | 'wifi_lock', value: string): Promise<boolean>;
   pickStorageFolder(): Promise<string | null>;
   resetStorageFolder(): Promise<string>;
   getHistory(): Promise<string>;

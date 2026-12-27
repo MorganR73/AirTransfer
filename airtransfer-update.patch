@@ -1,0 +1,376 @@
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 031751a..3489fbc 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -14,6 +14,7 @@
+ 
+     <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.VIBRATE" />
++    <uses-permission android:name="android.permission.WAKE_LOCK" />
+     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+ 
+diff --git a/android/app/src/main/java/com/airtransfer/AirTransferModule.kt b/android/app/src/main/java/com/airtransfer/AirTransferModule.kt
+index a50c4f2..40bcf47 100644
+--- a/android/app/src/main/java/com/airtransfer/AirTransferModule.kt
++++ b/android/app/src/main/java/com/airtransfer/AirTransferModule.kt
+@@ -193,6 +193,7 @@ class AirTransferModule(
+         map.putString("language", AppPrefs.get(reactContext, AppPrefs.KEY_LANGUAGE, "id"))
+         map.putString("theme", AppPrefs.get(reactContext, AppPrefs.KEY_THEME, "system"))
+         map.putString("folderLabel", AppPrefs.folderLabel(reactContext))
++        map.putBoolean("wifiLock", AppPrefs.get(reactContext, AppPrefs.KEY_WIFI_LOCK, "off") == "on")
+         map.putBoolean("customFolder", AppPrefs.getTree(reactContext) != null)
+         val version = try {
+             @Suppress("DEPRECATION")
+@@ -206,7 +207,7 @@ class AirTransferModule(
+ 
+     @ReactMethod
+     fun setSetting(key: String, value: String, promise: Promise) {
+-        if (key != AppPrefs.KEY_LANGUAGE && key != AppPrefs.KEY_THEME) {
++        if (key != AppPrefs.KEY_LANGUAGE && key != AppPrefs.KEY_THEME && key != AppPrefs.KEY_WIFI_LOCK) {
+             promise.reject("BAD_KEY", "Pengaturan tidak dikenal: $key")
+             return
+         }
+diff --git a/android/app/src/main/java/com/airtransfer/AirTransferService.kt b/android/app/src/main/java/com/airtransfer/AirTransferService.kt
+index 640c4de..4f6990a 100644
+--- a/android/app/src/main/java/com/airtransfer/AirTransferService.kt
++++ b/android/app/src/main/java/com/airtransfer/AirTransferService.kt
+@@ -133,7 +133,7 @@ class AirTransferService : Service(), LifecycleOwner {
+         // ---- Pengirim sebagai hub: beberapa penerima boleh tersambung lebih dulu ----
+         private const val BANDWIDTH_WAIT_MS = 6_000L          // tunggu jalur Wi-Fi sebelum kirim berkas
+         private const val BANDWIDTH_WAIT_MIN_BYTES = 5L * 1024 * 1024 // berkas kecil langsung dikirim
+-        private const val MAX_PEERS = 3          // maksimal penerima yang disambungkan bersamaan
++        private const val MAX_PEERS = 1          // maksimal penerima yang disambungkan bersamaan
+         private const val PRESEND_MAX = 3        // maksimal penerima yang sudah diberi potongan terenkripsi sebelum 'lepas'
+         private const val TIE_WINDOW_MS = 300L   // tunggu sinyal lepas lain sebelum memilih pemenang
+ 
+@@ -315,6 +315,10 @@ class AirTransferService : Service(), LifecycleOwner {
+     private var sessionT0 = 0L
+ 
+     private var state = AirTransferState.IDLE
++    private var transferWakeLock: PowerManager.WakeLock? = null
++    private var transferWifiLock: WifiManager.WifiLock? = null
++    // payload yang berkasnya sudah dipindah: pembatalan tidak boleh menghapusnya
++    private val movedPayloads: MutableSet<Long> = java.util.Collections.synchronizedSet(HashSet<Long>())
+     private var armedAt = 0L
+     private var cooldownUntil = 0L
+     private val timeoutRunnable = Runnable {
+@@ -567,7 +571,7 @@ class AirTransferService : Service(), LifecycleOwner {
+         for ((id, payload) in rxFilePayloads.entries.toList()) {
+             try {
+                 client.cancelPayload(id)
+-                payload.asFile()?.let { deleteNearbyCopy(it) }
++                if (id !in movedPayloads) payload.asFile()?.let { deleteNearbyCopy(it) }
+             } catch (e: Exception) {
+                 Log.w(TAG, "batal terima", e)
+             }
+@@ -617,6 +621,7 @@ class AirTransferService : Service(), LifecycleOwner {
+ 
+     override fun onDestroy() {
+         mainHandler.removeCallbacksAndMessages(null)
++        releaseTransferLocks()
+         stopPhotoIndex()
+         unregisterPowerListeners()
+         try {
+@@ -722,9 +727,51 @@ class AirTransferService : Service(), LifecycleOwner {
+     private fun setState(newState: String, text: String) {
+         state = newState
+         AirTransferState.state = newState
++        if (newState == AirTransferState.TRANSFERRING || newState == AirTransferState.RECEIVING) {
++            acquireTransferLocks()
++        } else {
++            releaseTransferLocks()
++        }
+         setMessage(text)
+     }
+ 
++    /** WakeLock selalu dipakai selama sesi transfer; WifiLock hanya bila diaktifkan di Pengaturan. */
++    private fun acquireTransferLocks() {
++        try {
++            if (transferWakeLock == null) {
++                val power = getSystemService(Context.POWER_SERVICE) as PowerManager
++                transferWakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AirTransfer:transfer")
++                    .apply {
++                        setReferenceCounted(false)
++                        acquire(2 * 60 * 60_000L) // batas pengaman
++                    }
++            }
++            if (transferWifiLock == null && AppPrefs.get(this, AppPrefs.KEY_WIFI_LOCK, "off") == "on") {
++                val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
++                @Suppress("DEPRECATION")
++                val mode = if (Build.VERSION.SDK_INT >= 34) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
++                else WifiManager.WIFI_MODE_FULL_HIGH_PERF
++                transferWifiLock = wifi.createWifiLock(mode, "AirTransfer:wifi").apply {
++                    setReferenceCounted(false)
++                    acquire()
++                }
++            }
++        } catch (e: Exception) {
++            Log.w(TAG, "lock transfer", e)
++        }
++    }
++
++    private fun releaseTransferLocks() {
++        try {
++            transferWifiLock?.let { if (it.isHeld) it.release() }
++            transferWakeLock?.let { if (it.isHeld) it.release() }
++        } catch (e: Exception) {
++            Log.w(TAG, "lepas lock", e)
++        }
++        transferWifiLock = null
++        transferWakeLock = null
++    }
++
+     private fun buzz() {
+         try {
+             val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+@@ -1154,6 +1201,7 @@ class AirTransferService : Service(), LifecycleOwner {
+         rxFileProgress.clear()
+         rxFileDoneIds.clear()
+         rxFileSaved.clear()
++        movedPayloads.clear()
+         rxPreview.clear()
+         progressTouchedAt = 0L
+         lastLoggedPct = -1
+@@ -1690,7 +1738,7 @@ class AirTransferService : Service(), LifecycleOwner {
+             connectionCallback,
+             // STAR: pengirim = hub yang boleh menerima beberapa penerima sekaligus.
+             AdvertisingOptions.Builder()
+-                .setStrategy(Strategy.P2P_STAR)
++                .setStrategy(Strategy.P2P_POINT_TO_POINT)
+                 .setConnectionType(ConnectionType.DISRUPTIVE)
+                 .build()
+         ).addOnSuccessListener {
+@@ -2056,7 +2104,7 @@ class AirTransferService : Service(), LifecycleOwner {
+         client.startDiscovery(
+             SERVICE_ID,
+             discoveryCallback,
+-            DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
++            DiscoveryOptions.Builder().setStrategy(Strategy.P2P_POINT_TO_POINT).build()
+         ).addOnSuccessListener {
+             tl("Pencarian aktif")
+         }.addOnFailureListener { e ->
+@@ -2146,7 +2194,7 @@ class AirTransferService : Service(), LifecycleOwner {
+         client.startDiscovery(
+             SERVICE_ID,
+             discoveryCallback,
+-            DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
++            DiscoveryOptions.Builder().setStrategy(Strategy.P2P_POINT_TO_POINT).build()
+         ).addOnFailureListener { e ->
+             Log.e(TAG, "startDiscovery ulang gagal", e)
+             endSession("Pencarian Nearby gagal: ${e.message}")
+@@ -2181,7 +2229,7 @@ class AirTransferService : Service(), LifecycleOwner {
+     private val connectionCallback = object : ConnectionLifecycleCallback() {
+         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
+             if (!isReceiver) {
+-                // Pengirim (hub STAR): terima beberapa penerima, hentikan setelah pemenang dipilih.
++                // Pengirim (POINT_TO_POINT): hanya satu penerima.
+                 if (selectedPeer != null || sendDone || peers.size >= MAX_PEERS) {
+                     client.rejectConnection(id)
+                     return
+@@ -2563,6 +2611,11 @@ class AirTransferService : Service(), LifecycleOwner {
+     /** Menyalin berkas yang diterima Nearby ke Download/AirTransfer, lalu menghapus salinan Nearby. */
+     private fun saveReceivedFile(payload: Payload, info: Transfer.OfferFile): Pair<String, String?>? {
+         val file = payload.asFile() ?: return null
++        // Coba pindahkan dulu (tanpa menulis ulang isi berkas); bila tidak bisa, salin seperti biasa.
++        // Folder pilihan pengguna (SAF) selalu disalin.
++        if (AppPrefs.getTree(this) == null) {
++            moveReceivedFile(payload.id, file, info)?.let { return it }
++        }
+         return try {
+             val input = ParcelFileDescriptor.AutoCloseInputStream(file.asParcelFileDescriptor())
+             val savedName: String
+@@ -2648,6 +2701,46 @@ class AirTransferService : Service(), LifecycleOwner {
+         return target
+     }
+ 
++    private fun moveReceivedFile(
++        payloadId: Long,
++        file: Payload.File,
++        info: Transfer.OfferFile
++    ): Pair<String, String?>? {
++        return try {
++            if (Build.VERSION.SDK_INT >= 29) {
++                val uri = file.asUri() ?: return null
++                if (uri.authority != MediaStore.AUTHORITY) return null
++                val values = ContentValues().apply {
++                    put(MediaStore.MediaColumns.DISPLAY_NAME, info.name)
++                    put(MediaStore.MediaColumns.MIME_TYPE, info.mime)
++                    put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/AirTransfer/")
++                }
++                movedPayloads.add(payloadId)
++                if (contentResolver.update(uri, values, null, null) < 1) {
++                    movedPayloads.remove(payloadId)
++                    return null
++                }
++                Pair(queryDisplayName(uri) ?: info.name, uri.toString())
++            } else {
++                @Suppress("DEPRECATION")
++                val source = file.asJavaFile() ?: return null
++                val base = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
++                val dir = File(base, "AirTransfer").apply { mkdirs() }
++                val target = uniqueFile(dir, info.name)
++                movedPayloads.add(payloadId)
++                if (!source.renameTo(target)) {
++                    movedPayloads.remove(payloadId)
++                    return null
++                }
++                Pair(target.name, "file://" + target.absolutePath)
++            }
++        } catch (e: Exception) {
++            movedPayloads.remove(payloadId)
++            Log.w(TAG, "pindah berkas gagal, disalin", e)
++            null
++        }
++    }
++
+     private fun deleteNearbyCopy(file: Payload.File) {
+         try {
+             val uri = file.asUri()
+diff --git a/android/app/src/main/java/com/airtransfer/AppPrefs.kt b/android/app/src/main/java/com/airtransfer/AppPrefs.kt
+index be9e379..fb5fc7a 100644
+--- a/android/app/src/main/java/com/airtransfer/AppPrefs.kt
++++ b/android/app/src/main/java/com/airtransfer/AppPrefs.kt
+@@ -9,6 +9,7 @@ object AppPrefs {
+     private const val FILE = "airtransfer_prefs"
+     const val KEY_LANGUAGE = "language"   // "id" | "en"
+     const val KEY_THEME = "theme"         // "system" | "light" | "dark"
++    const val KEY_WIFI_LOCK = "wifi_lock"   // "on" | "off"
+     private const val KEY_TREE = "storage_tree"
+     private const val KEY_TOTAL = "stat_total_bytes"
+     private const val KEY_BEST = "stat_best_speed"
+diff --git a/src/i18n.ts b/src/i18n.ts
+index aefe1e5..a8617ba 100644
+--- a/src/i18n.ts
++++ b/src/i18n.ts
+@@ -44,6 +44,8 @@ const id = {
+   'settings.languageSub': 'Pilih bahasa tampilan aplikasi',
+   'settings.folder': 'Ubah folder penyimpanan',
+   'settings.folderReset': 'Kembalikan ke folder bawaan',
++  'settings.wifiLock': 'Kunci WiFi',
++  'settings.wifiLockSub': 'Menjaga WiFi tetap aktif penuh saat transfer.',
+   'settings.folderFail': 'Folder tidak bisa dipilih.',
+   'settings.theme': 'Ubah tema',
+   'settings.themeSub': 'Pilih mode terang atau gelap',
+@@ -233,6 +235,8 @@ const en: typeof id = {
+   'settings.languageSub': 'Choose the app display language',
+   'settings.folder': 'Change storage directory',
+   'settings.folderReset': 'Reset to default folder',
++  'settings.wifiLock': 'WiFi Lock',
++  'settings.wifiLockSub': 'Keeps WiFi at full performance during transfers.',
+   'settings.folderFail': 'The folder could not be selected.',
+   'settings.theme': 'Change Theme',
+   'settings.themeSub': 'Choose light or dark mode',
+diff --git a/src/native.ts b/src/native.ts
+index dd3659d..9f81b0d 100644
+--- a/src/native.ts
++++ b/src/native.ts
+@@ -34,6 +34,7 @@ export type NativeSettings = {
+   theme: 'system' | 'light' | 'dark';
+   folderLabel: string;
+   customFolder: boolean;
++  wifiLock: boolean;
+   appVersion: string;
+ };
+ 
+@@ -64,7 +65,7 @@ type AirTransferNative = {
+   clearPendingLink(): Promise<boolean>;
+   clearPendingFiles(): Promise<boolean>;
+   getSettings(): Promise<NativeSettings>;
+-  setSetting(key: 'language' | 'theme', value: string): Promise<boolean>;
++  setSetting(key: 'language' | 'theme' | 'wifi_lock', value: string): Promise<boolean>;
+   pickStorageFolder(): Promise<string | null>;
+   resetStorageFolder(): Promise<string>;
+   getHistory(): Promise<string>;
+diff --git a/src/screens/HomeScreen.tsx b/src/screens/HomeScreen.tsx
+index df75e08..467432f 100644
+--- a/src/screens/HomeScreen.tsx
++++ b/src/screens/HomeScreen.tsx
+@@ -224,8 +224,6 @@ export function HomeScreen({
+                 <AppText
+                   weight="bold"
+                   numberOfLines={1}
+-                  adjustsFontSizeToFit
+-                  minimumFontScale={0.75}
+                   style={{
+                     color: statusColor,
+                     fontSize: 25,
+@@ -321,8 +319,6 @@ export function HomeScreen({
+             <AppText
+               weight="bold"
+               numberOfLines={1}
+-              adjustsFontSizeToFit
+-              minimumFontScale={0.9}
+               style={{
+                 color: p.text,
+                 fontSize: 25,
+@@ -364,8 +360,6 @@ export function HomeScreen({
+             <AppText
+               weight="bold"
+               numberOfLines={1}
+-              adjustsFontSizeToFit
+-              minimumFontScale={0.9}
+               style={{
+                 color: p.text,
+                 fontSize: 25,
+diff --git a/src/screens/SettingsScreen.tsx b/src/screens/SettingsScreen.tsx
+index 5514b2e..44c853e 100644
+--- a/src/screens/SettingsScreen.tsx
++++ b/src/screens/SettingsScreen.tsx
+@@ -1,7 +1,7 @@
+-import React, { useState } from 'react';
+-import { Image, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
++import React, { useEffect, useState } from 'react';
++import { Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+ import type { Lang } from '../i18n';
+-import type { NativeSettings } from '../native';
++import { Native, type NativeSettings } from '../native';
+ import {
+   AppText,
+   Card,
+@@ -93,6 +93,18 @@ export function SettingsScreen({
+   const [langOpen, setLangOpen] = useState(false);
+   const [themeOpen, setThemeOpen] = useState(false);
+   const [aboutOpen, setAboutOpen] = useState(false);
++  const [wifiLock, setWifiLock] = useState(false);
++
++  useEffect(() => {
++    Native.getSettings()
++      .then(s => setWifiLock(s.wifiLock))
++      .catch(() => undefined);
++  }, []);
++
++  const toggleWifiLock = (value: boolean) => {
++    setWifiLock(value);
++    Native.setSetting('wifi_lock', value ? 'on' : 'off').catch(() => setWifiLock(!value));
++  };
+ 
+   const themeLabel =
+     theme === 'system' ? t('settings.system') : theme === 'dark' ? t('settings.dark') : t('settings.light');
+@@ -129,6 +141,18 @@ export function SettingsScreen({
+           ) : null}
+           <Divider inset={18} />
+           <Row icon="theme" title={t('settings.changeTheme')} sub={themeLabel} onPress={() => setThemeOpen(true)} />
++          <Divider inset={18} />
++          <View style={styles.switchRow}>
++            <View style={styles.flex}>
++              <Row icon="bolt" title={t('settings.wifiLock')} sub={t('settings.wifiLockSub')} />
++            </View>
++            <Switch
++              value={wifiLock}
++              onValueChange={toggleWifiLock}
++              trackColor={{ true: p.accent, false: p.divider }}
++              accessibilityLabel={t('settings.wifiLock')}
++            />
++          </View>
+         </Card>
+ 
+         <Label text={t('settings.support')} />
+@@ -232,6 +256,7 @@ const styles = StyleSheet.create({
+   scroll: { paddingHorizontal: 16, paddingBottom: 24 },
+   label: { fontSize: 12, letterSpacing: 1.5, marginTop: 18, marginBottom: 8, marginLeft: 4 },
+   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14 },
++  switchRow: { flexDirection: 'row', alignItems: 'center', paddingRight: 14 },
+   resetRow: { paddingVertical: 12, paddingHorizontal: 16, minHeight: 44, justifyContent: 'center' },
+   brand: { alignItems: 'center', marginTop: 26 },
+   brandLogo: { width: 60, height: 62, borderRadius: 17 },

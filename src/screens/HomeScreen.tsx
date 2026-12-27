@@ -224,8 +224,6 @@ export function HomeScreen({
                 <AppText
                   weight="bold"
                   numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.75}
                   style={{
                     color: statusColor,
                     fontSize: 25,
@@ -321,8 +319,6 @@ export function HomeScreen({
             <AppText
               weight="bold"
               numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.9}
               style={{
                 color: p.text,
                 fontSize: 25,
@@ -364,8 +360,6 @@ export function HomeScreen({
             <AppText
               weight="bold"
               numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.9}
               style={{
                 color: p.text,
                 fontSize: 25,

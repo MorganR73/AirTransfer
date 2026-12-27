@@ -193,6 +193,7 @@ class AirTransferModule(
         map.putString("language", AppPrefs.get(reactContext, AppPrefs.KEY_LANGUAGE, "id"))
         map.putString("theme", AppPrefs.get(reactContext, AppPrefs.KEY_THEME, "system"))
         map.putString("folderLabel", AppPrefs.folderLabel(reactContext))
+        map.putBoolean("wifiLock", AppPrefs.get(reactContext, AppPrefs.KEY_WIFI_LOCK, "off") == "on")
         map.putBoolean("customFolder", AppPrefs.getTree(reactContext) != null)
         val version = try {
             @Suppress("DEPRECATION")
@@ -206,7 +207,7 @@ class AirTransferModule(
 
     @ReactMethod
     fun setSetting(key: String, value: String, promise: Promise) {
-        if (key != AppPrefs.KEY_LANGUAGE && key != AppPrefs.KEY_THEME) {
+        if (key != AppPrefs.KEY_LANGUAGE && key != AppPrefs.KEY_THEME && key != AppPrefs.KEY_WIFI_LOCK) {
             promise.reject("BAD_KEY", "Pengaturan tidak dikenal: $key")
             return
         }

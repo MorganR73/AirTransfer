@@ -133,7 +133,7 @@ class AirTransferService : Service(), LifecycleOwner {
         // ---- Pengirim sebagai hub: beberapa penerima boleh tersambung lebih dulu ----
         private const val BANDWIDTH_WAIT_MS = 6_000L          // tunggu jalur Wi-Fi sebelum kirim berkas
         private const val BANDWIDTH_WAIT_MIN_BYTES = 5L * 1024 * 1024 // berkas kecil langsung dikirim
-        private const val MAX_PEERS = 3          // maksimal penerima yang disambungkan bersamaan
+        private const val MAX_PEERS = 1          // maksimal penerima yang disambungkan bersamaan
         private const val PRESEND_MAX = 3        // maksimal penerima yang sudah diberi potongan terenkripsi sebelum 'lepas'
         private const val TIE_WINDOW_MS = 300L   // tunggu sinyal lepas lain sebelum memilih pemenang
 
@@ -315,6 +315,10 @@ class AirTransferService : Service(), LifecycleOwner {
     private var sessionT0 = 0L
 
     private var state = AirTransferState.IDLE
+    private var transferWakeLock: PowerManager.WakeLock? = null
+    private var transferWifiLock: WifiManager.WifiLock? = null
+    // payload yang berkasnya sudah dipindah: pembatalan tidak boleh menghapusnya
+    private val movedPayloads: MutableSet<Long> = java.util.Collections.synchronizedSet(HashSet<Long>())
     private var armedAt = 0L
     private var cooldownUntil = 0L
     private val timeoutRunnable = Runnable {
@@ -567,7 +571,7 @@ class AirTransferService : Service(), LifecycleOwner {
         for ((id, payload) in rxFilePayloads.entries.toList()) {
             try {
                 client.cancelPayload(id)
-                payload.asFile()?.let { deleteNearbyCopy(it) }
+                if (id !in movedPayloads) payload.asFile()?.let { deleteNearbyCopy(it) }
             } catch (e: Exception) {
                 Log.w(TAG, "batal terima", e)
             }
@@ -617,6 +621,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        releaseTransferLocks()
         stopPhotoIndex()
         unregisterPowerListeners()
         try {
@@ -722,7 +727,49 @@ class AirTransferService : Service(), LifecycleOwner {
     private fun setState(newState: String, text: String) {
         state = newState
         AirTransferState.state = newState
+        if (newState == AirTransferState.TRANSFERRING || newState == AirTransferState.RECEIVING) {
+            acquireTransferLocks()
+        } else {
+            releaseTransferLocks()
+        }
         setMessage(text)
+    }
+
+    /** WakeLock selalu dipakai selama sesi transfer; WifiLock hanya bila diaktifkan di Pengaturan. */
+    private fun acquireTransferLocks() {
+        try {
+            if (transferWakeLock == null) {
+                val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+                transferWakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AirTransfer:transfer")
+                    .apply {
+                        setReferenceCounted(false)
+                        acquire(2 * 60 * 60_000L) // batas pengaman
+                    }
+            }
+            if (transferWifiLock == null && AppPrefs.get(this, AppPrefs.KEY_WIFI_LOCK, "off") == "on") {
+                val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                @Suppress("DEPRECATION")
+                val mode = if (Build.VERSION.SDK_INT >= 34) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                transferWifiLock = wifi.createWifiLock(mode, "AirTransfer:wifi").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "lock transfer", e)
+        }
+    }
+
+    private fun releaseTransferLocks() {
+        try {
+            transferWifiLock?.let { if (it.isHeld) it.release() }
+            transferWakeLock?.let { if (it.isHeld) it.release() }
+        } catch (e: Exception) {
+            Log.w(TAG, "lepas lock", e)
+        }
+        transferWifiLock = null
+        transferWakeLock = null
     }
 
     private fun buzz() {
@@ -1154,6 +1201,7 @@ class AirTransferService : Service(), LifecycleOwner {
         rxFileProgress.clear()
         rxFileDoneIds.clear()
         rxFileSaved.clear()
+        movedPayloads.clear()
         rxPreview.clear()
         progressTouchedAt = 0L
         lastLoggedPct = -1
@@ -1690,7 +1738,7 @@ class AirTransferService : Service(), LifecycleOwner {
             connectionCallback,
             // STAR: pengirim = hub yang boleh menerima beberapa penerima sekaligus.
             AdvertisingOptions.Builder()
-                .setStrategy(Strategy.P2P_STAR)
+                .setStrategy(Strategy.P2P_POINT_TO_POINT)
                 .setConnectionType(ConnectionType.DISRUPTIVE)
                 .build()
         ).addOnSuccessListener {
@@ -2056,7 +2104,7 @@ class AirTransferService : Service(), LifecycleOwner {
         client.startDiscovery(
             SERVICE_ID,
             discoveryCallback,
-            DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
+            DiscoveryOptions.Builder().setStrategy(Strategy.P2P_POINT_TO_POINT).build()
         ).addOnSuccessListener {
             tl("Pencarian aktif")
         }.addOnFailureListener { e ->
@@ -2146,7 +2194,7 @@ class AirTransferService : Service(), LifecycleOwner {
         client.startDiscovery(
             SERVICE_ID,
             discoveryCallback,
-            DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
+            DiscoveryOptions.Builder().setStrategy(Strategy.P2P_POINT_TO_POINT).build()
         ).addOnFailureListener { e ->
             Log.e(TAG, "startDiscovery ulang gagal", e)
             endSession("Pencarian Nearby gagal: ${e.message}")
@@ -2181,7 +2229,7 @@ class AirTransferService : Service(), LifecycleOwner {
     private val connectionCallback = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
             if (!isReceiver) {
-                // Pengirim (hub STAR): terima beberapa penerima, hentikan setelah pemenang dipilih.
+                // Pengirim (POINT_TO_POINT): hanya satu penerima.
                 if (selectedPeer != null || sendDone || peers.size >= MAX_PEERS) {
                     client.rejectConnection(id)
                     return
@@ -2563,6 +2611,11 @@ class AirTransferService : Service(), LifecycleOwner {
     /** Menyalin berkas yang diterima Nearby ke Download/AirTransfer, lalu menghapus salinan Nearby. */
     private fun saveReceivedFile(payload: Payload, info: Transfer.OfferFile): Pair<String, String?>? {
         val file = payload.asFile() ?: return null
+        // Coba pindahkan dulu (tanpa menulis ulang isi berkas); bila tidak bisa, salin seperti biasa.
+        // Folder pilihan pengguna (SAF) selalu disalin.
+        if (AppPrefs.getTree(this) == null) {
+            moveReceivedFile(payload.id, file, info)?.let { return it }
+        }
         return try {
             val input = ParcelFileDescriptor.AutoCloseInputStream(file.asParcelFileDescriptor())
             val savedName: String
@@ -2646,6 +2699,46 @@ class AirTransferService : Service(), LifecycleOwner {
             n++
         }
         return target
+    }
+
+    private fun moveReceivedFile(
+        payloadId: Long,
+        file: Payload.File,
+        info: Transfer.OfferFile
+    ): Pair<String, String?>? {
+        return try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val uri = file.asUri() ?: return null
+                if (uri.authority != MediaStore.AUTHORITY) return null
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, info.name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, info.mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/AirTransfer/")
+                }
+                movedPayloads.add(payloadId)
+                if (contentResolver.update(uri, values, null, null) < 1) {
+                    movedPayloads.remove(payloadId)
+                    return null
+                }
+                Pair(queryDisplayName(uri) ?: info.name, uri.toString())
+            } else {
+                @Suppress("DEPRECATION")
+                val source = file.asJavaFile() ?: return null
+                val base = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+                val dir = File(base, "AirTransfer").apply { mkdirs() }
+                val target = uniqueFile(dir, info.name)
+                movedPayloads.add(payloadId)
+                if (!source.renameTo(target)) {
+                    movedPayloads.remove(payloadId)
+                    return null
+                }
+                Pair(target.name, "file://" + target.absolutePath)
+            }
+        } catch (e: Exception) {
+            movedPayloads.remove(payloadId)
+            Log.w(TAG, "pindah berkas gagal, disalin", e)
+            null
+        }
     }
 
     private fun deleteNearbyCopy(file: Payload.File) {

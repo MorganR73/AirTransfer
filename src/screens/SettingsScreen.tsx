@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
-import { Image, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import type { Lang } from '../i18n';
-import type { NativeSettings } from '../native';
+import { Native, type NativeSettings } from '../native';
 import {
   AppText,
   Card,
@@ -93,6 +93,18 @@ export function SettingsScreen({
   const [langOpen, setLangOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [wifiLock, setWifiLock] = useState(false);
+
+  useEffect(() => {
+    Native.getSettings()
+      .then(s => setWifiLock(s.wifiLock))
+      .catch(() => undefined);
+  }, []);
+
+  const toggleWifiLock = (value: boolean) => {
+    setWifiLock(value);
+    Native.setSetting('wifi_lock', value ? 'on' : 'off').catch(() => setWifiLock(!value));
+  };
 
   const themeLabel =
     theme === 'system' ? t('settings.system') : theme === 'dark' ? t('settings.dark') : t('settings.light');
@@ -129,6 +141,18 @@ export function SettingsScreen({
           ) : null}
           <Divider inset={18} />
           <Row icon="theme" title={t('settings.changeTheme')} sub={themeLabel} onPress={() => setThemeOpen(true)} />
+          <Divider inset={18} />
+          <View style={styles.switchRow}>
+            <View style={styles.flex}>
+              <Row icon="bolt" title={t('settings.wifiLock')} sub={t('settings.wifiLockSub')} />
+            </View>
+            <Switch
+              value={wifiLock}
+              onValueChange={toggleWifiLock}
+              trackColor={{ true: p.accent, false: p.divider }}
+              accessibilityLabel={t('settings.wifiLock')}
+            />
+          </View>
         </Card>
 
         <Label text={t('settings.support')} />
@@ -232,6 +256,7 @@ const styles = StyleSheet.create({
   scroll: { paddingHorizontal: 16, paddingBottom: 24 },
   label: { fontSize: 12, letterSpacing: 1.5, marginTop: 18, marginBottom: 8, marginLeft: 4 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14 },
+  switchRow: { flexDirection: 'row', alignItems: 'center', paddingRight: 14 },
   resetRow: { paddingVertical: 12, paddingHorizontal: 16, minHeight: 44, justifyContent: 'center' },
   brand: { alignItems: 'center', marginTop: 26 },
   brandLogo: { width: 60, height: 62, borderRadius: 17 },

@@ -9,6 +9,7 @@ object AppPrefs {
     private const val FILE = "airtransfer_prefs"
     const val KEY_LANGUAGE = "language"   // "id" | "en"
     const val KEY_THEME = "theme"         // "system" | "light" | "dark"
+    const val KEY_WIFI_LOCK = "wifi_lock"   // "on" | "off"
     private const val KEY_TREE = "storage_tree"
     private const val KEY_TOTAL = "stat_total_bytes"
     private const val KEY_BEST = "stat_best_speed"
