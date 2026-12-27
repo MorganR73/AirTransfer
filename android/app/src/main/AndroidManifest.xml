@@ -89,6 +89,12 @@
 
       <!-- Dialog izin rekam layar, diminta saat gestur kirim tanpa berkas/link -->
       <activity
+        android:name=".PreviewActivity"
+        android:exported="false"
+        android:configChanges="orientation|screenSize"
+        android:theme="@android:style/Theme.Black.NoTitleBar" />
+
+      <activity
         android:name=".ProjectionRequestActivity"
         android:exported="false"
         android:theme="@android:style/Theme.Translucent.NoTitleBar"
