@@ -68,6 +68,9 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.AdvertisingOptions
+import com.google.android.gms.nearby.connection.BandwidthInfo
+import com.google.android.gms.nearby.connection.ConnectionOptions
+import com.google.android.gms.nearby.connection.ConnectionType
 import com.google.android.gms.nearby.connection.ConnectionInfo
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
 import com.google.android.gms.nearby.connection.ConnectionResolution
@@ -128,6 +131,8 @@ class AirTransferService : Service(), LifecycleOwner {
         private const val SERVICE_ID = "com.airtransfer.nearby.v2"
 
         // ---- Pengirim sebagai hub: beberapa penerima boleh tersambung lebih dulu ----
+        private const val BANDWIDTH_WAIT_MS = 6_000L          // tunggu jalur Wi-Fi sebelum kirim berkas
+        private const val BANDWIDTH_WAIT_MIN_BYTES = 5L * 1024 * 1024 // berkas kecil langsung dikirim
         private const val MAX_PEERS = 3          // maksimal penerima yang disambungkan bersamaan
         private const val PRESEND_MAX = 3        // maksimal penerima yang sudah diberi potongan terenkripsi sebelum 'lepas'
         private const val TIE_WINDOW_MS = 300L   // tunggu sinyal lepas lain sebelum memilih pemenang
@@ -279,6 +284,8 @@ class AirTransferService : Service(), LifecycleOwner {
     private val fileProgress = HashMap<Long, Long>()
     private var fileTotalBytes = 0L
     private var fileAccepted = false
+    private val fastEndpoints = HashSet<String>()     // endpoint yang sudah di jalur cepat
+    private var bandwidthWait: Runnable? = null       // pengiriman berkas yang menunggu jalur cepat
 
     // --- mode berkas: penerima ---
     private var rxOffer: List<Transfer.OfferFile>? = null
@@ -1137,6 +1144,9 @@ class AirTransferService : Service(), LifecycleOwner {
         fileProgress.clear()
         fileTotalBytes = 0L
         fileAccepted = false
+        bandwidthWait?.let { mainHandler.removeCallbacks(it) }
+        bandwidthWait = null
+        fastEndpoints.clear()
         rxOffer = null
         rxOfferTotal = 0L
         rxAccepted = false
@@ -1679,7 +1689,10 @@ class AirTransferService : Service(), LifecycleOwner {
             SERVICE_ID,
             connectionCallback,
             // STAR: pengirim = hub yang boleh menerima beberapa penerima sekaligus.
-            AdvertisingOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
+            AdvertisingOptions.Builder()
+                .setStrategy(Strategy.P2P_STAR)
+                .setConnectionType(ConnectionType.DISRUPTIVE)
+                .build()
         ).addOnSuccessListener {
             tl("Siaran aktif")
         }.addOnFailureListener { e ->
@@ -1733,6 +1746,8 @@ class AirTransferService : Service(), LifecycleOwner {
         }
 
         resuming = true
+        bandwidthWait?.let { mainHandler.removeCallbacks(it) }
+        bandwidthWait = null
         mainHandler.removeCallbacks(decideRunnable)
         peers.clear()
         selectedPeer = null
@@ -1820,7 +1835,7 @@ class AirTransferService : Service(), LifecycleOwner {
             }
 
             Transfer.MSG_ACCEPT -> {
-                if (id == selectedPeer && outFiles != null) sendFilePayloads(peer)
+                if (id == selectedPeer && outFiles != null) sendFilesWhenFast(peer)
             }
 
             Transfer.MSG_DECLINE -> {
@@ -1908,6 +1923,24 @@ class AirTransferService : Service(), LifecycleOwner {
         tl("Tawaran ${offer.size} berkas dikirim")
         setMessage("Menunggu penerima menerima berkas…")
         scheduleTimeout(FILE_CONFIRM_TIMEOUT_MS + 15_000L)
+    }
+
+    /** Berkas besar: beri waktu Nearby pindah ke Wi-Fi dulu; lewat batas tunggu, tetap dikirim. */
+    private fun sendFilesWhenFast(peer: Peer) {
+        if (fileAccepted || bandwidthWait != null) return
+        if (fileTotalBytes < BANDWIDTH_WAIT_MIN_BYTES || peer.id in fastEndpoints) {
+            sendFilePayloads(peer)
+            return
+        }
+        val task = Runnable {
+            bandwidthWait = null
+            if (state == AirTransferState.TRANSFERRING && selectedPeer == peer.id && !sendDone) {
+                sendFilePayloads(peer)
+            }
+        }
+        bandwidthWait = task
+        setMessage("Menyiapkan jalur cepat…")
+        mainHandler.postDelayed(task, BANDWIDTH_WAIT_MS)
     }
 
     private fun sendFilePayloads(peer: Peer) {
@@ -2130,7 +2163,10 @@ class AirTransferService : Service(), LifecycleOwner {
             AirTransferState.log("Pengirim ditemukan: ${info.endpointName}")
             client.stopDiscovery()
             setMessage("Pengirim ditemukan, menghubungkan…")
-            client.requestConnection(localName, id, connectionCallback)
+            client.requestConnection(
+                localName, id, connectionCallback,
+                ConnectionOptions.Builder().setConnectionType(ConnectionType.DISRUPTIVE).build()
+            )
                 .addOnFailureListener { e ->
                     Log.e(TAG, "requestConnection gagal", e)
                     if (!retryDiscovery("requestConnection gagal: ${e.message}")) {
@@ -2203,6 +2239,16 @@ class AirTransferService : Service(), LifecycleOwner {
                     it.connected = true
                     trySendPrepared(it)
                 }
+            }
+        }
+
+        override fun onBandwidthChanged(id: String, info: BandwidthInfo) {
+            if (info.quality != BandwidthInfo.Quality.HIGH) return
+            fastEndpoints.add(id)
+            val task = bandwidthWait ?: return
+            if (id == selectedPeer) {
+                mainHandler.removeCallbacks(task)
+                task.run()
             }
         }
 
