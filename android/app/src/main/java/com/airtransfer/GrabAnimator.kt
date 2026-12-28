@@ -2,34 +2,27 @@ package com.airtransfer
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
+import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 
-/**
- * Efek foto di jendela overlay (di atas semua aplikasi). Harus dipanggil dari main thread.
- *
- *  play()        : PENGIRIM. Tangkapan layar tetap berukuran & berasio asli, mengecil ke kanan bawah
- *                  (gaya pratinjau screenshot), lalu keluar ke kanan.
- *  playReceive() : PENERIMA. Foto muncul dari tengah dengan rasio yang sama, lalu membesar jadi layar penuh.
- *                  onReveal dipanggil saat foto memenuhi layar.
- *
- * Untuk link (kartu logo platform) pakai fromFullscreen = false / fullscreen = false:
- * kartu muncul di tengah, tidak dibesarkan sampai layar penuh.
- */
+/** Animasi overlay pengirim (play) dan penerima (playReceive). Panggil dari main thread. */
 class GrabAnimator(private val context: Context) {
 
     companion object {
@@ -41,16 +34,15 @@ class GrabAnimator(private val context: Context) {
         private const val THUMB_MARGIN_DP = 16           // jarak dari tepi kanan
         private const val THUMB_RADIUS_DP = 14
 
+        private const val CARD_END_FRACTION = 0.20f
+        private const val BORDER_PX = 5
+
         // ---- Waktu ----
         private const val SHRINK_MS = 520L
         private const val HOLD_MS = 650L
         private const val EXIT_MS = 340L
         private const val CARD_APPEAR_MS = 160L
         private const val CARD_HOLD_MS = 380L
-        private const val POP_MS = 300L
-        private const val POP_HOLD_MS = 180L
-        private const val CARD_REVEAL_HOLD_MS = 700L
-        private const val EXPAND_MS = 450L
         private const val FADE_DELAY_MS = 450L
         private const val FADE_MS = 250L
         private const val DIM_ALPHA = 110
@@ -75,7 +67,7 @@ class GrabAnimator(private val context: Context) {
         val ratio = bitmap.height.toFloat() / bitmap.width
 
         // Titik akhir: thumbnail di kanan bawah (rasio bitmap dipertahankan).
-        val endW = THUMB_WIDTH_FRACTION * screenW
+        val endW = (if (fromFullscreen) THUMB_WIDTH_FRACTION else CARD_END_FRACTION) * screenW
         val endH = endW * ratio
         val endLeft = screenW - THUMB_MARGIN_DP * density - endW
         val endTop = screenH * (1f - THUMB_BOTTOM_FRACTION) - endH
@@ -87,7 +79,7 @@ class GrabAnimator(private val context: Context) {
             startW = screenW
             startH = screenH
         } else {
-            startW = screenW * 0.5f
+            startW = screenW * 0.34f
             startH = startW * ratio
         }
         val startLeft = (screenW - startW) / 2f
@@ -101,6 +93,9 @@ class GrabAnimator(private val context: Context) {
         val lp = FrameLayout.LayoutParams(startW.toInt(), startH.toInt(), Gravity.TOP or Gravity.START)
         lp.leftMargin = startLeft.toInt()
         lp.topMargin = startTop.toInt()
+        // Screenshot: border putih mengikuti sudut yang membulat.
+        val border = GradientDrawable()
+        if (fromFullscreen) image.foreground = border
         container.addView(image, lp)
         if (!fromFullscreen) image.alpha = 0f
 
@@ -127,7 +122,9 @@ class GrabAnimator(private val context: Context) {
                 lp.leftMargin = lerp(startLeft, endLeft, t).toInt()
                 lp.topMargin = lerp(startTop, endTop, t).toInt()
                 image.layoutParams = lp
-                radius = endRadius * t
+                radius = endRadius * minOf(1f, t * 4f)
+                border.cornerRadius = radius
+                if (t > 0f) border.setStroke(BORDER_PX, Color.WHITE)
                 image.invalidateOutline()
             }
         }
@@ -158,91 +155,97 @@ class GrabAnimator(private val context: Context) {
     }
 
     // ------------------------------------------------------------------
-    // Penerima
+    // Penerima: cincin muncul, isi menimpa, lalu keduanya membesar sampai tepi layar
     // ------------------------------------------------------------------
-    fun playReceive(bitmap: Bitmap, fullscreen: Boolean = true, onReveal: () -> Unit = {}) {
+    fun playReceive(bitmap: Bitmap, onReveal: () -> Unit = {}) {
         cancel()
-
-        val dm = context.resources.displayMetrics
-        val screenW = dm.widthPixels
-        val screenH = dm.heightPixels
+        val screenW = context.resources.displayMetrics.widthPixels.toFloat()
         val ratio = bitmap.height.toFloat() / bitmap.width
+        val ringStart = screenW * 0.62f
+        val itemStart = screenW * 0.40f
+        var radius = 24 * density
 
-        // Ukuran awal sama dengan thumbnail pengirim, rasio dipertahankan.
-        val startW = (THUMB_WIDTH_FRACTION * (if (fullscreen) 1f else 1.4f) * screenW).toInt()
-        val startH = (startW * ratio).toInt()
-        val startRadius = if (fullscreen) THUMB_RADIUS_DP * density else 0f
-
-        var radius = startRadius
         val container = FrameLayout(context)
+        val edges = FrameLayout(context).apply { alpha = 0f }
+        val depth = (36 * density).toInt()
+        fun edge(w: Int, h: Int, g: Int, o: GradientDrawable.Orientation) {
+            val v = View(context)
+            v.background = GradientDrawable(o, intArrayOf(0xE67FE7F0.toInt(), 0x007FE7F0))
+            edges.addView(v, FrameLayout.LayoutParams(w, h, g))
+        }
+        edge(depth, -1, Gravity.START, GradientDrawable.Orientation.LEFT_RIGHT)
+        edge(depth, -1, Gravity.END, GradientDrawable.Orientation.RIGHT_LEFT)
+        edge(-1, depth, Gravity.TOP, GradientDrawable.Orientation.TOP_BOTTOM)
+        edge(-1, depth, Gravity.BOTTOM, GradientDrawable.Orientation.BOTTOM_TOP)
+
+        val ring = View(context)
+        ring.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.TRANSPARENT)
+            setStroke((14 * density).toInt(), Color.WHITE)
+        }
         val image = newImage(bitmap) { radius }
-        val lp = FrameLayout.LayoutParams(startW, startH, Gravity.CENTER)
+        val ringLp = FrameLayout.LayoutParams(ringStart.toInt(), ringStart.toInt(), Gravity.CENTER)
+        val imageLp = FrameLayout.LayoutParams(itemStart.toInt(), (itemStart * ratio).toInt(), Gravity.CENTER)
+        container.addView(edges, FrameLayout.LayoutParams(-1, -1))
+        container.addView(ring, ringLp)
+        container.addView(image, imageLp)
+        ring.scaleX = 0f
+        ring.scaleY = 0f
         image.alpha = 0f
-        image.scaleX = 0.7f
-        image.scaleY = 0.7f
-        container.addView(image, lp)
 
         if (!attach(container)) {
             onReveal()
             return
         }
 
-        // Fase 1: foto muncul dari tengah.
-        val pop = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = POP_MS
-            interpolator = OvershootInterpolator(1.2f)
-            addUpdateListener { a ->
-                val t = a.animatedValue as Float
-                val s = 0.7f + 0.3f * t
-                image.scaleX = s
-                image.scaleY = s
-                image.alpha = minOf(1f, t * 2.5f)
-                container.setBackgroundColor(Color.argb((DIM_ALPHA * minOf(1f, t)).toInt(), 0, 0, 0))
-            }
+        val ringIn = anim(320L, 0L, OvershootInterpolator(1.3f)) { t ->
+            ring.scaleX = t
+            ring.scaleY = t
+            container.setBackgroundColor(Color.argb((DIM_ALPHA * t.coerceIn(0f, 1f)).toInt(), 0, 0, 0))
         }
-
-        // Fase 2: membesar menjadi layar penuh (foto), atau diam sebentar (kartu link).
-        val expand = ValueAnimator.ofFloat(0f, 1f).apply {
-            if (fullscreen) {
-                duration = EXPAND_MS
-                startDelay = POP_HOLD_MS
-                interpolator = AccelerateInterpolator(1.2f)
-                addUpdateListener { a ->
-                    val t = a.animatedValue as Float
-                    lp.width = lerp(startW.toFloat(), screenW.toFloat(), t).toInt()
-                    lp.height = lerp(startH.toFloat(), screenH.toFloat(), t).toInt()
-                    image.layoutParams = lp
-                    radius = (1f - t) * startRadius
-                    image.invalidateOutline()
-                    container.setBackgroundColor(Color.argb((DIM_ALPHA * (1f - t)).toInt(), 0, 0, 0))
-                }
-            } else {
-                duration = CARD_REVEAL_HOLD_MS
-            }
+        val itemIn = anim(260L, 0L, DecelerateInterpolator()) { t ->
+            image.alpha = t
+            image.scaleX = 0.6f + 0.4f * t
+            image.scaleY = 0.6f + 0.4f * t
         }
-
-        // Fase 3: begitu selesai, buka aplikasi / link lalu pudarkan overlay.
-        val fade = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = FADE_MS
-            startDelay = if (fullscreen) FADE_DELAY_MS else 0L
-            addUpdateListener { a ->
-                container.alpha = 1f - (a.animatedValue as Float)
-            }
+        // Lebar isi dan diameter cincin sama-sama berakhir selebar layar, pada saat yang sama.
+        val grow = anim(520L, 220L, AccelerateDecelerateInterpolator()) { t ->
+            val d = lerp(ringStart, screenW, t).toInt()
+            ringLp.width = d
+            ringLp.height = d
+            ring.layoutParams = ringLp
+            val w = lerp(itemStart, screenW, t)
+            imageLp.width = w.toInt()
+            imageLp.height = (w * ratio).toInt()
+            image.layoutParams = imageLp
+            radius = 24 * density * (1f - t)
+            image.invalidateOutline()
         }
+        val shine = anim(260L, 0L, DecelerateInterpolator()) { t -> edges.alpha = t }
+        val fade = anim(FADE_MS, FADE_DELAY_MS, DecelerateInterpolator()) { t -> container.alpha = 1f - t }
 
-        doOnEnd(pop) { if (root === container) expand.start() }
-        doOnEnd(expand) {
+        doOnEnd(ringIn) { if (root === container) itemIn.start() }
+        doOnEnd(itemIn) { if (root === container) grow.start() }
+        doOnEnd(grow) { if (root === container) shine.start() }
+        doOnEnd(shine) {
             if (root === container) {
                 onReveal()
                 fade.start()
             }
         }
         doOnEnd(fade) { remove() }
+        ringIn.start()
+    }
 
-        animators.add(pop)
-        animators.add(expand)
-        animators.add(fade)
-        pop.start()
+    private fun anim(ms: Long, delay: Long, curve: TimeInterpolator, step: (Float) -> Unit): ValueAnimator {
+        val a = ValueAnimator.ofFloat(0f, 1f)
+        a.duration = ms
+        a.startDelay = delay
+        a.interpolator = curve
+        a.addUpdateListener { step(it.animatedValue as Float) }
+        animators.add(a)
+        return a
     }
 
     fun cancel() {

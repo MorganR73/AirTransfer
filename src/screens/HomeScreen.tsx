@@ -1,6 +1,7 @@
 
 import React, { useEffect, useRef } from 'react';
 import {
+  Image,
   Animated,
   Easing,
   Pressable,
@@ -134,51 +135,10 @@ export function HomeScreen({
 
       {/* Intro */}
       <View style={styles.intro}>
-        <View style={styles.introCopy}>
-          <AppText
-            weight="bold"
-            style={{
-              color: p.text,
-              fontSize: 25,
-              letterSpacing: -0.7,
-            }}
-          >
-            {lang === 'id'
-              ? 'Transfer lebih mudah.'
-              : 'File sharing, simplified.'}
-          </AppText>
-
-          <AppText
-            style={{
-              color: p.muted,
-              fontSize: 13,
-              marginTop: 5,
-            }}
-          >
-            {lang === 'id'
-              ? 'Kirim dan terima file tanpa sentuhan.'
-              : 'Send and receive files without touch.'}
-          </AppText>
-        </View>
-
-        <View
-          style={[
-            styles.liveTag,
-            {
-              backgroundColor: on ? p.okSoft : p.dangerSoft,
-            },
-          ]}
-        >
-          <Animated.View
-            style={[
-              styles.liveDot,
-              {
-                backgroundColor: statusColor,
-                opacity: on ? pulse : 1,
-              },
-            ]}
-          />
-        </View>
+        <Image source={require('../assets/logo_app.png')} style={styles.logo} />
+        <AppText weight="bold" style={[styles.brand, { color: p.text }]}>
+          AirTransfer
+        </AppText>
       </View>
 
       {/* Gesture Transfer */}
@@ -482,29 +442,18 @@ const styles = StyleSheet.create({
   intro: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     marginBottom: 18,
     gap: 10,
   },
 
-  introCopy: {
-    flex: 1,
-    minWidth: 0,
+  logo: {
+    width: 38,
+    height: 38,
   },
 
-  liveTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 20,
-  },
-
-  liveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+  brand: {
+    fontSize: 24,
+    letterSpacing: -0.6,
   },
 
   hero: {

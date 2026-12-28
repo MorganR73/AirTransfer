@@ -186,28 +186,12 @@ class AirTransferService : Service(), LifecycleOwner {
     private var bubble: AirBubble? = null
     private var cancelButton: CancelButton? = null
     private var cancelling = false
-    private var halo: HaloOverlay? = null
+    private var grab: GrabAnimator? = null
     private val rxPreview = ArrayList<PreviewActivity.Item>()
     private var openSince = 0L
 
-    private fun halo() = halo ?: HaloOverlay(this).also { halo = it }
+    private fun grab() = grab ?: GrabAnimator(this).also { grab = it }
 
-    private fun showHalo() {
-        if (!Settings.canDrawOverlays(this) || SystemClock.elapsedRealtime() < cooldownUntil) return
-        halo().show()
-        mainHandler.removeCallbacks(haloWatcher)
-        mainHandler.postDelayed(haloWatcher, 100L)
-    }
-
-    private val haloWatcher: Runnable = object : Runnable {
-        override fun run() {
-            val h = halo ?: return
-            val now = SystemClock.elapsedRealtime()
-            val lost = if (isReceiver) !releaseRequested && now - lastHandAt > 600L
-            else state == AirTransferState.IDLE && now - lastOpenAt > 450L
-            if (lost) h.hide() else if (h.visible) mainHandler.postDelayed(this, 100L)
-        }
-    }
     private var indicator: StatusIndicator? = null
     @Volatile private var palmDots = false
     private var landmarker: HandLandmarker? = null
@@ -558,7 +542,7 @@ class AirTransferService : Service(), LifecycleOwner {
         cancelling = true
         AirTransferState.log("Dibatalkan pengguna (state=$state)")
         buzz()
-        halo?.cancel()
+        grab?.cancel()
 
         // Hentikan aliran data berkas yang sedang berjalan dan buang salinan parsial di penerima.
         for (id in filePayloads.keys.toList()) {
@@ -642,8 +626,8 @@ class AirTransferService : Service(), LifecycleOwner {
         cancelButton = null
         bubble?.hide()
         bubble = null
-        halo?.cancel()
-        halo = null
+        grab?.cancel()
+        grab = null
         indicator?.hide()
         indicator = null
 
@@ -1075,9 +1059,6 @@ class AirTransferService : Service(), LifecycleOwner {
                 openFrames++
                 if (openFrames >= CONFIRM_FRAMES) {
                     if (openSince == 0L) openSince = now
-                    if (now - openSince >= 250L && state == AirTransferState.IDLE && halo?.visible != true) {
-                        mainHandler.post { if (state == AirTransferState.IDLE) showHalo() }
-                    }
                     if (pose != Gesture.OPEN) {
                         val fromFist = now - lastFistAt <= TRANSITION_WINDOW_MS
                         pose = Gesture.OPEN
@@ -1163,8 +1144,6 @@ class AirTransferService : Service(), LifecycleOwner {
         if (SystemClock.elapsedRealtime() < cooldownUntil) return
         AirTransferState.log("Kepalan tiba: menyiapkan koneksi lebih awal")
         beginSeek(releaseNow = false)
-        // Halo penerima hanya bila kepalan bertahan (bukan alarm palsu).
-        mainHandler.postDelayed({ if (isReceiver && AirTransferState.gesture == "FIST") showHalo() }, 250L)
     }
 
     private fun scheduleTimeout(ms: Long) {
@@ -1227,7 +1206,6 @@ class AirTransferService : Service(), LifecycleOwner {
         mainHandler.removeCallbacks(holdWatcher)
         cancelling = false
         hideIndicator()
-        halo?.hide()
         AirTransferState.log("Sesi selesai: $text")
         try {
             client.stopAdvertising()
@@ -1317,7 +1295,6 @@ class AirTransferService : Service(), LifecycleOwner {
         }
 
         if (!AirTransferState.projectionActive) {
-            halo?.hide()
             stopCamera()
             setMessage("Ketuk bubble untuk mengizinkan tangkapan layar")
             return
@@ -1331,7 +1308,6 @@ class AirTransferService : Service(), LifecycleOwner {
         startAdvertising()
         if (state != AirTransferState.ARMED) return
         setMessage("Mengambil tangkapan layar…")
-        halo?.setHidden(true) // agar halo tidak ikut terekam
         mainHandler.postDelayed({ captureAndPrepare() }, 150L)
     }
 
@@ -1434,7 +1410,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
                 // Animasi dimulai setelah layar tertangkap, jadi tidak ikut terekam.
                 if (animBitmap != null && Settings.canDrawOverlays(this)) {
-                    halo().absorb(animBitmap)
+                    grab().play(animBitmap)
                 }
 
                 if (state == AirTransferState.ARMED) {
@@ -1609,7 +1585,7 @@ class AirTransferService : Service(), LifecycleOwner {
         AirTransferState.log("Grab berkas: ${files.size} berkas")
 
         if (Settings.canDrawOverlays(this)) {
-            halo().absorb(FileCards.make(files.take(1)))
+            grab().play(FileCards.make(files.take(1)), fromFullscreen = false)
         }
 
         startAdvertising()
@@ -1683,7 +1659,7 @@ class AirTransferService : Service(), LifecycleOwner {
         AirTransferState.log("Grab link: $host")
 
         if (Settings.canDrawOverlays(this)) {
-            halo().absorb(makeLinkBitmap(link))
+            grab().play(makeLinkBitmap(link), fromFullscreen = false)
         }
 
         startAdvertising()
@@ -2599,7 +2575,7 @@ class AirTransferService : Service(), LifecycleOwner {
         }
         if (Settings.canDrawOverlays(this)) {
             val cards = offer.map { SharedFile(Uri.EMPTY, it.name, it.size, it.mime) }
-            halo().absorb(FileCards.make(cards.take(1)), reveal)
+            grab().playReceive(FileCards.make(cards.take(1)), reveal)
         } else {
             reveal()
         }
@@ -2831,7 +2807,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
         val reveal: () -> Unit = { if (autoOpen) openUrl(url) else openApp() }
         if (Settings.canDrawOverlays(this)) {
-            halo().absorb(makeLinkBitmap(url), reveal)
+            grab().playReceive(makeLinkBitmap(url), reveal)
         } else {
             reveal()
         }
@@ -2861,7 +2837,7 @@ class AirTransferService : Service(), LifecycleOwner {
 
         val items = listOf(PreviewActivity.Item(saved.first, saved.second.orEmpty(), "image/jpeg", System.currentTimeMillis()))
         if (bitmap != null && Settings.canDrawOverlays(this)) {
-            halo().absorb(bitmap) { PreviewActivity.open(this, items) }
+            grab().playReceive(bitmap) { PreviewActivity.open(this, items) }
         } else {
             PreviewActivity.open(this, items)
         }

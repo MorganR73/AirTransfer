@@ -64,69 +64,11 @@ export function TabBar({
   const { p, t } = useApp();
   const insets = useSafeAreaInsets();
 
-  // Light mode: tetap menggunakan desain sebelumnya.
-  if (p.mode === 'light') {
-    return (
-      <View
-        style={[
-          styles.lightWrap,
-          {
-            paddingBottom: Math.max(insets.bottom, 6),
-            backgroundColor: p.bg,
-            borderTopColor: p.divider,
-          },
-        ]}
-      >
-        <View style={styles.lightBar}>
-          {TABS.map(item => {
-            const active = tab === item.id;
-            const color = active ? p.accent : p.muted;
+  const light = p.mode === 'light';
+  const on = light ? p.accent : '#FFFFFF';
+  const off = light ? p.muted : '#AEB5C0';
 
-            return (
-              <Pressable
-                key={item.id}
-                onPress={() => onChange(item.id)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                accessibilityLabel={t(item.label)}
-                style={[
-                  styles.lightTab,
-                  active && {
-                    backgroundColor: p.navActive,
-                    borderTopColor: p.accent,
-                    borderTopWidth: 2,
-                  },
-                ]}
-              >
-                <Icon
-                  name={active ? item.iconActive : item.icon}
-                  size={21}
-                  color={color}
-                />
-
-                <AppText
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.78}
-                  weight={active ? 'medium' : 'regular'}
-                  style={{
-                    color,
-                    fontSize: 10.5,
-                    marginTop: 3,
-                    textAlign: 'center',
-                  }}
-                >
-                  {t(item.label)}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
-    );
-  }
-
-  // Dark mode: iOS-style glass dock.
+  // Dock kaca yang sama untuk kedua tema; hanya warnanya yang berbeda.
   return (
     <View
       pointerEvents="box-none"
@@ -137,14 +79,14 @@ export function TabBar({
         },
       ]}
     >
-      <View style={styles.dock}>
+      <View style={[styles.dock, light && styles.dockLight]}>
         <BlurView
           style={StyleSheet.absoluteFill}
-          blurType="dark"
+          blurType={light ? 'light' : 'dark'}
           blurAmount={24}
           blurRadius={16}
           downsampleFactor={4}
-          overlayColor="rgba(8,9,12,0.38)"
+          overlayColor={light ? 'rgba(255,255,255,0.55)' : 'rgba(8,9,12,0.38)'}
         />
 
         <View style={styles.dockHighlight} />
@@ -164,13 +106,14 @@ export function TabBar({
               style={({ pressed }) => [
                 styles.dockTab,
                 active && styles.dockTabActive,
+                active && light && styles.dockTabActiveLight,
                 pressed && styles.pressed,
               ]}
             >
               <Icon
                 name={active ? item.iconActive : item.icon}
                 size={24}
-                color={active ? '#FFFFFF' : '#AEB5C0'}
+                color={active ? on : off}
               />
 
               <AppText
@@ -179,7 +122,7 @@ export function TabBar({
                 style={[
                   styles.dockLabel,
                   {
-                    color: active ? '#FFFFFF' : '#AEB5C0',
+                    color: active ? on : off,
                   },
                 ]}
               >
@@ -194,31 +137,6 @@ export function TabBar({
 }
 
 const styles = StyleSheet.create({
-  // Light mode
-  lightWrap: {
-    paddingHorizontal: 10,
-    paddingTop: 7,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-
-  lightBar: {
-    flexDirection: 'row',
-    paddingHorizontal: 2,
-    gap: 2,
-  },
-
-  lightTab: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 57,
-    borderRadius: 10,
-    borderTopWidth: 2,
-    borderTopColor: 'transparent',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 1,
-  },
-
   // Dark mode
   darkWrap: {
     paddingHorizontal: 20,
@@ -247,6 +165,17 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.35,
     shadowRadius: 18,
     elevation: 16,
+  },
+
+  dockLight: {
+    backgroundColor: 'rgba(255,255,255,0.72)',
+    borderColor: 'rgba(30,90,170,0.16)',
+    elevation: 6,
+  },
+
+  dockTabActiveLight: {
+    backgroundColor: 'rgba(8,127,229,0.12)',
+    borderColor: 'rgba(8,127,229,0.18)',
   },
 
   dockHighlight: {

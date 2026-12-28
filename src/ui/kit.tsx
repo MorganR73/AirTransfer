@@ -14,7 +14,6 @@ import type { Lang, TFn } from '../i18n';
 import { makeT } from '../i18n';
 import { LIGHT, Palette } from '../theme';
 import type { FileTone } from '../format';
-import { BlurView } from '@react-native-community/blur';
 
 // ---------------------------------------------------------------- konteks tema + bahasa
 
@@ -121,7 +120,6 @@ export function Card({
   glow?: boolean;
 }) {
   const { p } = useApp();
-  const isDark = p.mode === 'dark';
 
   return (
     <View
@@ -135,17 +133,6 @@ export function Card({
         style,
       ]}
     >
-      {isDark && (
-        <BlurView
-          style={StyleSheet.absoluteFill}
-          blurType="dark"
-          blurAmount={14}
-          blurRadius={10}
-          downsampleFactor={4}
-          overlayColor="rgba(17,19,24,0.48)"
-        />
-      )}
-
       {children}
     </View>
   );

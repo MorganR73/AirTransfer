@@ -15,7 +15,7 @@ import {
 import { AppText, Icon, useApp } from '../ui/kit';
 
 // GANTI dengan alamat email penerima kritik dan saran.
-export const FEEDBACK_EMAIL = 'ganti-dengan-emailmu@example.com';
+export const FEEDBACK_EMAIL = 'rayzen796@gmail.com';
 
 type Phase = 'idle' | 'sending' | 'sent';
 
