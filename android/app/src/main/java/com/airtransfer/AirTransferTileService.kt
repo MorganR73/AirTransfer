@@ -90,7 +90,7 @@ class AirTransferTileService : TileService() {
         tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = "AirTransfer"
         if (Build.VERSION.SDK_INT >= 29) {
-            val id = AppPrefs.get(this, AppPrefs.KEY_LANGUAGE, "id") == "id"
+            val id = AppPrefs.get(this, AppPrefs.KEY_LANGUAGE, "en") == "id"
             tile.subtitle = if (active) (if (id) "Aktif" else "On") else (if (id) "Nonaktif" else "Off")
         }
         tile.updateTile()

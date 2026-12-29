@@ -31,10 +31,11 @@ import { FeedbackScreen } from './src/screens/FeedbackScreen';
 type Route = Tab | 'feedback';
 
 // Cadangan bila versi dari sistem tidak terbaca; versi sebenarnya dibaca dari paket aplikasi.
-const APP_VERSION = '1.0.1-beta';
+const APP_VERSION = '1.2.7';
 
 const DEFAULT_SETTINGS: NativeSettings = {
-  language: 'id',
+  language: 'en',
+  wifiLock: false,
   theme: 'system',
   folderLabel: 'Download/AirTransfer',
   customFolder: false,

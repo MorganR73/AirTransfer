@@ -190,7 +190,7 @@ class AirTransferModule(
     @ReactMethod
     fun getSettings(promise: Promise) {
         val map = Arguments.createMap()
-        map.putString("language", AppPrefs.get(reactContext, AppPrefs.KEY_LANGUAGE, "id"))
+        map.putString("language", AppPrefs.get(reactContext, AppPrefs.KEY_LANGUAGE, "en"))
         map.putString("theme", AppPrefs.get(reactContext, AppPrefs.KEY_THEME, "system"))
         map.putString("folderLabel", AppPrefs.folderLabel(reactContext))
         map.putBoolean("wifiLock", AppPrefs.get(reactContext, AppPrefs.KEY_WIFI_LOCK, "off") == "on")

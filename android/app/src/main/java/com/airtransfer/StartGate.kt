@@ -60,7 +60,7 @@ object StartGate {
     }
 
     fun isIndonesian(ctx: Context): Boolean =
-        AppPrefs.get(ctx, AppPrefs.KEY_LANGUAGE, "id") == "id"
+        AppPrefs.get(ctx, AppPrefs.KEY_LANGUAGE, "en") == "id"
 
     fun tr(ctx: Context, id: String, en: String): String = if (isIndonesian(ctx)) id else en
 

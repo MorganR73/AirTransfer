@@ -19,7 +19,7 @@ import type { FileTone } from '../format';
 
 export type AppCtx = { p: Palette; t: TFn; lang: Lang };
 
-export const Ctx = createContext<AppCtx>({ p: LIGHT, t: makeT('id'), lang: 'id' });
+export const Ctx = createContext<AppCtx>({ p: LIGHT, t: makeT('en'), lang: 'en' });
 export const useApp = () => useContext(Ctx);
 
 // ---------------------------------------------------------------- teks (Roboto bawaan aplikasi)
