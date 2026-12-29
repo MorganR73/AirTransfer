@@ -191,3 +191,9 @@ export function shortWhen(ts: number, lang: Lang, yesterday: string): string {
   const month = MONTHS[lang][d.getMonth()];
   return lang === 'id' ? `${d.getDate()} ${month}` : `${month} ${d.getDate()}`;
 }
+
+/** Kecepatan dalam megabit per detik (1 Mb = 1.000.000 bit). */
+export function formatSpeedMbit(bytesPerSec: number, lang: Lang): string {
+  const s = (Math.max(0, bytesPerSec || 0) * 8 / 1e6).toFixed(1);
+  return (lang === 'id' ? s.replace('.', ',') : s) + ' Mb/s';
+}

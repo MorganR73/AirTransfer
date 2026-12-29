@@ -23,7 +23,7 @@ import {
 } from '../ui/kit';
 import { PowerButton } from '../ui/PowerButton';
 import { LiveRow, TransferRow } from '../ui/Rows';
-import { formatSizeOrZero, formatSpeed } from '../format';
+import { formatSizeOrZero, formatSpeedMbit } from '../format';
 
 export function HomeScreen({
   status,
@@ -326,7 +326,7 @@ export function HomeScreen({
                 marginTop: 5,
               }}
             >
-              {formatSpeed(status.bestSpeed, lang)}
+              {formatSpeedMbit(status.bestSpeed, lang)}
             </AppText>
           </Card>
         </Animated.View>

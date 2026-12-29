@@ -161,8 +161,8 @@ class GrabAnimator(private val context: Context) {
         cancel()
         val screenW = context.resources.displayMetrics.widthPixels.toFloat()
         val ratio = bitmap.height.toFloat() / bitmap.width
-        val ringStart = screenW * 0.62f
-        val itemStart = screenW * 0.40f
+        val ringStart = screenW * 0.40f
+        val itemStart = screenW * 0.26f
         var radius = 24 * density
 
         val container = FrameLayout(context)
@@ -187,14 +187,14 @@ class GrabAnimator(private val context: Context) {
         val image = newImage(bitmap) { radius }
         val ringLp = FrameLayout.LayoutParams(ringStart.toInt(), ringStart.toInt(), Gravity.CENTER)
         val imageLp = FrameLayout.LayoutParams(itemStart.toInt(), (itemStart * ratio).toInt(), Gravity.CENTER)
-        container.addView(edges, FrameLayout.LayoutParams(-1, -1))
         container.addView(ring, ringLp)
         container.addView(image, imageLp)
+        container.addView(edges, FrameLayout.LayoutParams(-1, -1))
         ring.scaleX = 0f
         ring.scaleY = 0f
         image.alpha = 0f
 
-        if (!attach(container)) {
+        if (!attach(container, passTouch = false)) {
             onReveal()
             return
         }
@@ -282,7 +282,7 @@ class GrabAnimator(private val context: Context) {
         return image
     }
 
-    private fun attach(container: FrameLayout): Boolean {
+    private fun attach(container: FrameLayout, passTouch: Boolean = true): Boolean {
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -293,7 +293,7 @@ class GrabAnimator(private val context: Context) {
                 WindowManager.LayoutParams.TYPE_PHONE
             },
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                (if (passTouch) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0) or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
