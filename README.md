@@ -25,10 +25,10 @@
 - ✅ **Confirmation for large files**: the receiver is asked before accepting more than 100 MB
 - ✖️ **Cancel** a transfer while it is running
 - 🎬 **Transfer animations** and an in-app preview for received files
-- 🕘 **History and Files**, with total transferred and best speed (Mb/s)
+- 🕘 **Transfers and Files**, with total transferred and best speed (Mb/s)
 - ⚡ **Quick Settings tile** to turn the service on and off
 - 🔒 **WiFi Lock** (optional), plus a wake lock during transfers
-- 🌐 **English and Indonesian**
+- 🌐 **English (default) and Indonesian**
 - 🌗 **Light and dark mode**
 - 📁 **Custom storage location** (default: `Download/AirTransfer`)
 
@@ -84,7 +84,7 @@ Google Play services is required. A transfer goes to **one receiver at a time**,
 2. To send a file or link, choose **Share → AirTransfer** in any app. To send your screen, skip this step.
 3. On the **sender**, show an open hand to the camera, then make a grab (fist).
 4. On the **receiver**, make a grab, then open your hand.
-5. The transfer starts. Received items appear in **History**.
+5. The transfer starts. Received items appear in **Transfers**.
 
 ## ⚠️ Project Status
 
